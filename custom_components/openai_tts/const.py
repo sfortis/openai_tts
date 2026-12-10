@@ -302,8 +302,9 @@ PROVIDER_PRESETS: dict[str, dict[str, Any]] = {
         "allowed_formats": ["mp3", "opus", "wav", "pcm"],
         "max_text_length": 5000,
         "supports_streaming": True,
-        # Speed 0.5-2.0; values outside are read as the nearest end.
-        "supports_speed": True,
+        # ``speed`` is accepted but the current voice model speaks at its
+        # own pace, so the slider is hidden as on Groq.
+        "supports_speed": False,
         "supports_extra_payload": False,
         "supports_voice_listing": True,
     },

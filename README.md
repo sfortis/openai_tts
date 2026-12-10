@@ -37,7 +37,7 @@ OpenAI TTS is a text-to-speech integration for Home Assistant that works with an
 
 ## Supported Providers
 
-Each integration entry starts from a preset. The preset fills in the endpoint, offers the models the provider is known to serve and decides where the voice list comes from. It hides the speed slider on Mistral, which rejects it, and on Groq, which ignores it, and it stops the slider at 1.5 on OpenAI Realtime. It shows the extra payload field only on the Custom and Chatterbox presets, and it limits the audio formats on Groq, Lokutor, Chatterbox, OpenRouter and OpenAI Realtime. The model field also accepts a typed model name on every preset.
+Each integration entry starts from a preset. The preset fills in the endpoint, offers the models the provider is known to serve and decides where the voice list comes from. It hides the speed slider on Mistral, which rejects it, and on Groq and Lokutor, which ignore it, and it stops the slider at 1.5 on OpenAI Realtime. It shows the extra payload field only on the Custom and Chatterbox presets, and it limits the audio formats on Groq, Lokutor, Chatterbox, OpenRouter and OpenAI Realtime. The model field also accepts a typed model name on every preset.
 
 | Provider | Where it runs | Voices in the picker | API key |
 |---|---|---|---|
