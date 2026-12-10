@@ -75,6 +75,7 @@ PROVIDER_OPENAI = "openai"
 PROVIDER_MISTRAL = "mistral"
 PROVIDER_GROQ = "groq"
 PROVIDER_LEMONFOX = "lemonfox"
+PROVIDER_LOKUTOR = "lokutor"
 PROVIDER_KOKORO = "kokoro"
 PROVIDER_CHATTERBOX = "chatterbox"
 PROVIDER_OPENROUTER = "openrouter"
@@ -276,6 +277,36 @@ PROVIDER_PRESETS: dict[str, dict[str, Any]] = {
         # wrapper. Extra payload off because the schema is fixed.
         "supports_speed": True,
         "supports_extra_payload": False,
+    },
+    PROVIDER_LOKUTOR: {
+        # Lokutor serves its own text-to-speech model behind an
+        # OpenAI-compatible ``/v1/audio/speech`` endpoint (13 languages;
+        # the language is read from the text). ``model`` is accepted and
+        # ignored, so ``tts-1`` is offered as the alias existing setups
+        # already use. OpenAI's voice names map to Lokutor voices; the
+        # picker reads Lokutor's own voices from ``/v1/audio/voices``,
+        # which needs no key. A cloned voice id from the account can be
+        # typed.
+        "label": "Lokutor",
+        "title_name": "Lokutor",
+        "self_hosted": False,
+        "title_shows_host": False,
+        "url": "https://api.lokutor.com/v1/audio/speech",
+        "default_model": "tts-1",
+        "model_catalog": ["tts-1"],
+        "default_format": "mp3",
+        "voice_catalog": None,
+        "requires_api_key": True,
+        # mp3, opus, wav and pcm are encoded as requested; aac and flac
+        # would come back as WAV, so they are not offered.
+        "allowed_formats": ["mp3", "opus", "wav", "pcm"],
+        "max_text_length": 5000,
+        "supports_streaming": True,
+        # ``speed`` is accepted but the current voice model speaks at its
+        # own pace, so the slider is hidden as on Groq.
+        "supports_speed": False,
+        "supports_extra_payload": False,
+        "supports_voice_listing": True,
     },
     PROVIDER_KOKORO: {
         # Self-hosted shortcut for ``remsky/Kokoro-FastAPI``, the most
