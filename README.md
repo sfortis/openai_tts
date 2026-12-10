@@ -2,7 +2,7 @@
 
 # OpenAI TTS
 
-**Text-to-speech for Home Assistant from OpenAI, Mistral, Groq, Lemonfox, Kokoro, Chatterbox or any server that implements the OpenAI speech API.**
+**Text-to-speech for Home Assistant from OpenAI, Mistral, Groq, Lemonfox, Lokutor, Kokoro, Chatterbox or any server that implements the OpenAI speech API.**
 
 [![Release](https://img.shields.io/github/v/release/sfortis/openai_tts?logo=github)](https://github.com/sfortis/openai_tts/releases/latest)
 [![Stars](https://img.shields.io/github/stars/sfortis/openai_tts?logo=github)](https://github.com/sfortis/openai_tts/stargazers)
@@ -37,7 +37,7 @@ OpenAI TTS is a text-to-speech integration for Home Assistant that works with an
 
 ## Supported Providers
 
-Each integration entry starts from a preset. The preset fills in the endpoint, offers the models the provider is known to serve and decides where the voice list comes from. It hides the speed slider on Mistral, which rejects it, and on Groq, which ignores it, and it stops the slider at 1.5 on OpenAI Realtime. It shows the extra payload field only on the Custom and Chatterbox presets, and it limits the audio formats on Groq, Chatterbox, OpenRouter and OpenAI Realtime. The model field also accepts a typed model name on every preset.
+Each integration entry starts from a preset. The preset fills in the endpoint, offers the models the provider is known to serve and decides where the voice list comes from. It hides the speed slider on Mistral, which rejects it, and on Groq, which ignores it, and it stops the slider at 1.5 on OpenAI Realtime. It shows the extra payload field only on the Custom and Chatterbox presets, and it limits the audio formats on Groq, Lokutor, Chatterbox, OpenRouter and OpenAI Realtime. The model field also accepts a typed model name on every preset.
 
 | Provider | Where it runs | Voices in the picker | API key |
 |---|---|---|---|
@@ -46,6 +46,7 @@ Each integration entry starts from a preset. The preset fills in the endpoint, o
 | Mistral Voxtral | Cloud | The voices on your account, read live, up to a hundred | Required |
 | Groq (Orpheus) | Cloud | Six English Orpheus voices from a fixed list, or a typed name such as an Arabic voice | Required |
 | Lemonfox.ai (Kokoro) | Cloud | The English voices Lemonfox documents, from a fixed list, or a typed Kokoro voice name | Required |
+| Lokutor | Cloud | Lokutor's voices, read live, or a typed cloned voice id | Required |
 | OpenRouter | Cloud | The voices each speech model accepts, read live | Required |
 | Kokoro-FastAPI | Self-hosted | The voice packs installed on the server, read live | Optional |
 | Chatterbox | Self-hosted | The voices on the server, read live | Optional |
@@ -114,7 +115,7 @@ Version 3.10 needs Home Assistant 2026.9.1 or later.
 Version 3.9 is mostly about backends other than OpenAI, and about what a speaker
 does while an announcement is playing.
 
-- **Provider presets**: pick OpenAI, Mistral, Groq, Lemonfox, Kokoro, Chatterbox
+- **Provider presets**: pick OpenAI, Mistral, Groq, Lemonfox, Lokutor, Kokoro, Chatterbox
   or a custom endpoint when you create an entry. The preset fills in the URL, the
   models and the voices, and limits the audio format to what the provider accepts.
 - **Voices from the provider**: on Mistral, Kokoro, Chatterbox and custom endpoints
