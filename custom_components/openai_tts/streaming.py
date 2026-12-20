@@ -321,6 +321,7 @@ async def pipelined_audio_stream(
     audio_format: str,
     create_task: CreateTaskFn,
     stats: dict[str, Any] | None = None,
+    split_when_complete: bool = False,
 ) -> AsyncGenerator[bytes, None]:
     """Yield one continuous audio stream, synthesising sentence by sentence.
 
@@ -333,6 +334,12 @@ async def pipelined_audio_stream(
     the complete text. That is the normal case for ``openai_tts.say``,
     where Home Assistant wraps a plain string in a one-chunk generator,
     and it keeps that path byte-identical to not pipelining at all.
+
+    ``split_when_complete`` keeps the schedule even then, so the first
+    sentence still goes out alone. A slow self-hosted backend starts
+    speaking much sooner that way, because its time grows with the
+    length of the text (#83). The caller must not set it for
+    ``openai_tts.say``, which needs one clip it can measure.
 
     ``audio_format`` must be in :data:`PIPELINEABLE_FORMATS`; the caller
     checks that before choosing this path.
@@ -428,7 +435,11 @@ async def pipelined_audio_stream(
                     break
                 continue
 
-            if first_batch and collector.complete:
+            if (
+                first_batch
+                and collector.complete
+                and not (split_when_complete and len(pending) > 1)
+            ):
                 # The entire text was ready before we sent anything, so
                 # there is nothing to overlap with. One request for the
                 # lot gives the provider full context and avoids any

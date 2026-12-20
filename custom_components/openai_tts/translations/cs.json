@@ -14,7 +14,11 @@
         "data": {
           "name": "Název účtu (volitelné, např. Osobní / Pracovní)",
           "api_key": "API key",
-          "url": "API endpoint"
+          "url": "API endpoint",
+          "request_timeout": "Časový limit požadavku"
+        },
+        "data_description": {
+          "request_timeout": "Jak dlouho čekat na odpověď serveru. Zvyšte hodnotu u serveru, který po nečinnosti načítá model až při prvním požadavku. Některé přehrávače přestanou čekat dřív a nepřehrají nic."
         }
       },
       "reconfigure": {
@@ -23,7 +27,11 @@
         "data": {
           "name": "Název účtu (volitelné, např. Osobní / Pracovní)",
           "api_key": "API key",
-          "url": "API endpoint"
+          "url": "API endpoint",
+          "request_timeout": "Časový limit požadavku"
+        },
+        "data_description": {
+          "request_timeout": "Jak dlouho čekat na odpověď serveru. Zvyšte hodnotu u serveru, který po nečinnosti načítá model až při prvním požadavku. Některé přehrávače přestanou čekat dřív a nepřehrají nic."
         }
       },
       "reauth_confirm": {
@@ -79,13 +87,17 @@
             "instructions": "Pokyny pro hlas",
             "extra_payload": "Extra JSON payload (pro custom TTS backends)",
             "audio_format": "Formát zvuku",
+            "playback_format": "Formát přehrávání",
             "stream_pipelining": "Streamování po větách",
+            "split_complete_replies": "Rozdělit hotové odpovědi na věty",
             "send_voice": "Odesílat název hlasu",
             "stream_audio": "Streamovat zvuk"
           },
           "data_description": {
             "stream_pipelining": "Začne mluvit hned, jak je hotová první věta, místo čekání na dokončení celé odpovědi. Ovlivňuje pouze hlasového asistenta a vyžaduje MP3 nebo PCM.",
+            "split_complete_replies": "Při zapnutém streamování po větách řekne první větu samostatně i tehdy, když je celá odpověď už hotová, například u odpovědi, kterou Assist vyřídí lokálně. Pomáhá pomalému vlastnímu serveru začít mluvit dřív. Oznámení z openai_tts.say se nikdy nedělí.",
             "audio_format": "MP3 je bezpečná výchozí volba. Změňte ji jen pokud váš backend vyžaduje jiný formát.",
+            "playback_format": "„Same as the audio format“ přehraje to, co pošle poskytovatel. S MP3 Home Assistant převede zvuk pro přehrávač. Assist v Safari a v aplikaci pro iOS potřebuje MP3, když formát zvuku není MP3. Zařízení hlasového asistenta si volí vlastní formát.",
             "send_voice": "Ve výchozím nastavení zapnuto. Vypněte pro backend, který pole hlasu odmítá, například audio.cpp s Chatterbox nebo VoxCPM2.",
             "stream_audio": "Přehrává zvuk, jak přichází, místo čekání na celou nahrávku. Vypněte, pokud backend na streamované čtení odpoví zvukem, který nelze dekódovat, zatímco stejný požadavek přečtený najednou funguje.",
             "gain_db": "Zvýší nebo sníží hlasitost generované řeči v decibelech. Funguje s normalizací zvuku i bez ní a limiter zabrání přebuzení při zesílení. Hodnota 0 zvuk nemění.",
@@ -112,13 +124,17 @@
             "instructions": "Pokyny pro hlas",
             "extra_payload": "Extra JSON payload (pro custom TTS backends)",
             "audio_format": "Formát zvuku",
+            "playback_format": "Formát přehrávání",
             "stream_pipelining": "Streamování po větách",
+            "split_complete_replies": "Rozdělit hotové odpovědi na věty",
             "send_voice": "Odesílat název hlasu",
             "stream_audio": "Streamovat zvuk"
           },
           "data_description": {
             "stream_pipelining": "Začne mluvit hned, jak je hotová první věta, místo čekání na dokončení celé odpovědi. Ovlivňuje pouze hlasového asistenta a vyžaduje MP3 nebo PCM.",
+            "split_complete_replies": "Při zapnutém streamování po větách řekne první větu samostatně i tehdy, když je celá odpověď už hotová, například u odpovědi, kterou Assist vyřídí lokálně. Pomáhá pomalému vlastnímu serveru začít mluvit dřív. Oznámení z openai_tts.say se nikdy nedělí.",
             "audio_format": "MP3 je bezpečná výchozí volba. Změňte ji jen pokud váš backend vyžaduje jiný formát.",
+            "playback_format": "„Same as the audio format“ přehraje to, co pošle poskytovatel. S MP3 Home Assistant převede zvuk pro přehrávač. Assist v Safari a v aplikaci pro iOS potřebuje MP3, když formát zvuku není MP3. Zařízení hlasového asistenta si volí vlastní formát.",
             "send_voice": "Ve výchozím nastavení zapnuto. Vypněte pro backend, který pole hlasu odmítá, například audio.cpp s Chatterbox nebo VoxCPM2.",
             "stream_audio": "Přehrává zvuk, jak přichází, místo čekání na celou nahrávku. Vypněte, pokud backend na streamované čtení odpoví zvukem, který nelze dekódovat, zatímco stejný požadavek přečtený najednou funguje.",
             "gain_db": "Zvýší nebo sníží hlasitost generované řeči v decibelech. Funguje s normalizací zvuku i bez ní a limiter zabrání přebuzení při zesílení. Hodnota 0 zvuk nemění.",

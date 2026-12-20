@@ -14,7 +14,11 @@
         "data": {
           "name": "Account name (optional, e.g. Personal / Work)",
           "api_key": "API Key",
-          "url": "API Endpoint"
+          "url": "API Endpoint",
+          "request_timeout": "Request timeout"
+        },
+        "data_description": {
+          "request_timeout": "How long to wait for the server to answer. Raise it for a server that loads its model on the first request after being idle. Some media players stop waiting earlier and play nothing."
         }
       },
       "reconfigure": {
@@ -23,7 +27,11 @@
         "data": {
           "name": "Account name (optional, e.g. Personal / Work)",
           "api_key": "API Key",
-          "url": "API Endpoint"
+          "url": "API Endpoint",
+          "request_timeout": "Request timeout"
+        },
+        "data_description": {
+          "request_timeout": "How long to wait for the server to answer. Raise it for a server that loads its model on the first request after being idle. Some media players stop waiting earlier and play nothing."
         }
       },
       "reauth_confirm": {
@@ -104,13 +112,17 @@
             "instructions": "Voice instructions",
             "extra_payload": "Extra JSON payload (for custom TTS backends)",
             "audio_format": "Audio format",
+            "playback_format": "Playback format",
             "stream_pipelining": "Sentence streaming",
+            "split_complete_replies": "Split complete replies into sentences",
             "send_voice": "Send the voice name",
             "stream_audio": "Stream the audio"
           },
           "data_description": {
             "stream_pipelining": "Starts speaking as soon as the first sentence is ready, instead of waiting for the whole reply to be written. Only affects the voice assistant, and needs MP3 or PCM.",
+            "split_complete_replies": "With sentence streaming on, also speaks the first sentence alone when the whole reply is already there, such as an answer Assist handles locally. Helps a slow self-hosted server start speaking sooner. Announcements from openai_tts.say are never split.",
             "audio_format": "MP3 is the safe default. Change it only if your backend requires another format.",
+            "playback_format": "\"Same as the audio format\" plays what the provider sends. MP3 makes Home Assistant convert the audio for the player. Assist in Safari and in the iOS app needs MP3 when the audio format is not MP3. Voice assistant devices choose their own format.",
             "send_voice": "On by default. Turn it off for a backend that rejects the voice field, such as audio.cpp serving Chatterbox or VoxCPM2.",
             "stream_audio": "Plays the audio as it arrives instead of waiting for the whole clip. Turn it off for a backend that answers a streamed read with audio that will not decode, while the same request read in one go is fine.",
             "gain_db": "Raises or lowers the volume of the generated speech, in decibels. It works with or without audio normalization, and a limiter stops a boost from clipping. 0 leaves the audio unchanged.",
@@ -137,13 +149,17 @@
             "instructions": "Voice instructions",
             "extra_payload": "Extra JSON payload (for custom TTS backends)",
             "audio_format": "Audio format",
+            "playback_format": "Playback format",
             "stream_pipelining": "Sentence streaming",
+            "split_complete_replies": "Split complete replies into sentences",
             "send_voice": "Send the voice name",
             "stream_audio": "Stream the audio"
           },
           "data_description": {
             "stream_pipelining": "Starts speaking as soon as the first sentence is ready, instead of waiting for the whole reply to be written. Only affects the voice assistant, and needs MP3 or PCM.",
+            "split_complete_replies": "With sentence streaming on, also speaks the first sentence alone when the whole reply is already there, such as an answer Assist handles locally. Helps a slow self-hosted server start speaking sooner. Announcements from openai_tts.say are never split.",
             "audio_format": "MP3 is the safe default. Change it only if your backend requires another format.",
+            "playback_format": "\"Same as the audio format\" plays what the provider sends. MP3 makes Home Assistant convert the audio for the player. Assist in Safari and in the iOS app needs MP3 when the audio format is not MP3. Voice assistant devices choose their own format.",
             "send_voice": "On by default. Turn it off for a backend that rejects the voice field, such as audio.cpp serving Chatterbox or VoxCPM2.",
             "stream_audio": "Plays the audio as it arrives instead of waiting for the whole clip. Turn it off for a backend that answers a streamed read with audio that will not decode, while the same request read in one go is fine.",
             "gain_db": "Raises or lowers the volume of the generated speech, in decibels. It works with or without audio normalization, and a limiter stops a boost from clipping. 0 leaves the audio unchanged.",

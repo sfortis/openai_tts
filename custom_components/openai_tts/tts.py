@@ -50,10 +50,13 @@ from .const import (
     CONF_INSTRUCTIONS,
     CONF_MODEL,
     CONF_NORMALIZE_AUDIO,
+    CONF_PLAYBACK_FORMAT,
     CONF_PROFILE_NAME,
     CONF_PROVIDER,
+    CONF_REQUEST_TIMEOUT,
     CONF_SEND_VOICE,
     CONF_SPEED,
+    CONF_SPLIT_COMPLETE,
     CONF_STREAM_AUDIO,
     CONF_STREAM_PIPELINING,
     CONF_URL,
@@ -63,6 +66,7 @@ from .const import (
     DEFAULT_STREAM_AUDIO,
     DOMAIN,
     ENGINE_REALTIME,
+    OPTION_WHOLE_CLIP,
     PROVIDER_CUSTOM,
     PROVIDER_OPENAI,
     PROVIDER_PRESETS,
@@ -84,7 +88,7 @@ from .exceptions import (
 )
 from .loudness import can_filter_stream, filter_stream
 from .openaitts_engine import OpenAITTSEngine
-from .pcm_wav import delivery_format, pcm_as_wav
+from .pcm_wav import delivery_format, pcm_as_wav, preferred_format
 from .realtime_engine import OpenAIRealtimeEngine
 from .repairs import create_voice_deleted_issue
 from .streaming import (
@@ -142,7 +146,11 @@ def _create_engine(
         ("ws://", "wss://")
     ):
         return OpenAIRealtimeEngine(api_key, voice, model, speed, url, hass=hass)
-    return OpenAITTSEngine(api_key, voice, model, speed, url, hass=hass)
+    return OpenAITTSEngine(
+        api_key, voice, model, speed, url,
+        hass=hass,
+        request_timeout=config_entry.data.get(CONF_REQUEST_TIMEOUT),
+    )
 
 
 def _resolve_health_tracker(
@@ -658,6 +666,7 @@ class OpenAITTSEntity(TextToSpeechEntity, RestoreEntity):
             CONF_INSTRUCTIONS,
             CONF_EXTRA_PAYLOAD,
             CONF_AUDIO_FORMAT,
+            OPTION_WHOLE_CLIP,
             "preferred_format",
         ]
 
@@ -677,6 +686,13 @@ class OpenAITTSEntity(TextToSpeechEntity, RestoreEntity):
         media player. Without it the URL falls back to ``.mp3`` while
         we may be streaming opus / wav / etc., and Cast targets reject
         the content-type / extension mismatch.
+
+        The profile's playback format sets it to another format when the
+        player needs one, and Home Assistant then converts. With the
+        default it names the delivered format, so the key and the audio
+        stay as they were before the setting existed. A caller that
+        passes its own ``preferred_format``, as a voice satellite does,
+        overrides it.
         """
         audio_format = self._get_config_value(CONF_AUDIO_FORMAT, DEFAULT_AUDIO_FORMAT)
         options = {
@@ -689,7 +705,9 @@ class OpenAITTSEntity(TextToSpeechEntity, RestoreEntity):
             CONF_INSTRUCTIONS: self._get_config_value(CONF_INSTRUCTIONS),
             CONF_EXTRA_PAYLOAD: self._get_config_value(CONF_EXTRA_PAYLOAD),
             CONF_AUDIO_FORMAT: audio_format,
-            "preferred_format": delivery_format(audio_format),
+            "preferred_format": preferred_format(
+                audio_format, self._get_config_value(CONF_PLAYBACK_FORMAT)
+            ),
         }
         # The gain joins the key only when it changes the audio. Home
         # Assistant hashes every key it is given, so listing a gain of
@@ -914,11 +932,24 @@ class OpenAITTSEntity(TextToSpeechEntity, RestoreEntity):
             preset_for(self._provider_key()).get("supports_streaming", True)
         )
 
+    def _split_complete_allowed(self, options: dict) -> bool:
+        """True when a reply that arrived complete is still split (#83).
+
+        ``openai_tts.say`` marks its requests with ``OPTION_WHOLE_CLIP``
+        on profiles that have the switch on, because its volume hold
+        needs a clip whose length is recorded, and a split run records
+        none.
+        """
+        if options.get(OPTION_WHOLE_CLIP):
+            return False
+        return bool(self._get_config_value(CONF_SPLIT_COMPLETE, False))
+
     async def _pipelined_stream(
         self,
         message_gen: AsyncIterable[str],
         resolved: dict[str, Any],
         audio_format: str,
+        split_when_complete: bool = False,
     ) -> AsyncGenerator[bytes, None]:
         """Bridge the pipelining helper to this entity's engine.
 
@@ -968,7 +999,8 @@ class OpenAITTSEntity(TextToSpeechEntity, RestoreEntity):
         collected: list[bytes] = []
         try:
             source = pipelined_audio_stream(
-                message_gen, _synthesize, audio_format, _spawn, stats
+                message_gen, _synthesize, audio_format, _spawn, stats,
+                split_when_complete=split_when_complete,
             )
             async for chunk in self._apply_audio_filter(
                 source, resolved, audio_format
@@ -1433,7 +1465,8 @@ class OpenAITTSEntity(TextToSpeechEntity, RestoreEntity):
             return self._response(
                 pipeline_format,
                 self._pipelined_stream(
-                    request.message_gen, resolved, pipeline_format
+                    request.message_gen, resolved, pipeline_format,
+                    split_when_complete=self._split_complete_allowed(options),
                 ),
             )
 

@@ -12,7 +12,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "custom_components" / "openai_tts"))
 
-from pcm_wav import PCM_SAMPLE_RATE, pcm_as_wav, wav_header
+from pcm_wav import (
+    PCM_SAMPLE_RATE,
+    PLAYBACK_SAME,
+    default_playback_format_for,
+    pcm_as_wav,
+    preferred_format,
+    wav_header,
+)
 
 UNKNOWN = 0xFFFFFFFF
 
@@ -48,3 +55,33 @@ def test_strict_reader_gets_the_real_length():
 
 def test_empty_stream_writes_nothing():
     assert _collect([]) == b""
+
+
+def test_unset_playback_names_the_delivered_format():
+    """A profile saved before the setting existed converts nothing.
+
+    The value is part of Home Assistant's cache key, so it must stay
+    what it was, or every cached message would be synthesised again.
+    """
+    assert preferred_format("pcm", None) == "wav"
+    assert preferred_format("opus", PLAYBACK_SAME) == "ogg"
+    assert preferred_format("mp3", None) == "mp3"
+
+
+def test_mp3_playback_asks_home_assistant_to_convert():
+    assert preferred_format("pcm", "mp3") == "mp3"
+    assert preferred_format("wav", "mp3") == "mp3"
+
+
+def test_presets_without_mp3_start_on_mp3_playback():
+    assert default_playback_format_for({"allowed_formats": ["pcm"]}) == "mp3"
+    assert default_playback_format_for({"allowed_formats": ["wav"]}) == "mp3"
+
+
+def test_presets_with_mp3_start_unconverted():
+    assert default_playback_format_for({"allowed_formats": None}) == PLAYBACK_SAME
+    assert default_playback_format_for({}) == PLAYBACK_SAME
+    assert (
+        default_playback_format_for({"allowed_formats": ["mp3", "pcm"]})
+        == PLAYBACK_SAME
+    )

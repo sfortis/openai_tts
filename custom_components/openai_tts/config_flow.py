@@ -45,10 +45,13 @@ from .const import (
     CONF_MODEL,
     CONF_NORMALIZE_AUDIO,
     CONF_PAUSE_PLAYBACK,
+    CONF_PLAYBACK_FORMAT,
     CONF_PROFILE_NAME,
     CONF_PROVIDER,
+    CONF_REQUEST_TIMEOUT,
     CONF_SEND_VOICE,
     CONF_SPEED,
+    CONF_SPLIT_COMPLETE,
     CONF_STREAM_AUDIO,
     CONF_STREAM_PIPELINING,
     CONF_URL,
@@ -57,13 +60,18 @@ from .const import (
     DEFAULT_ANNOUNCE_MODE,
     DEFAULT_AUDIO_FORMAT,
     DEFAULT_PROVIDER,
+    DEFAULT_REQUEST_TIMEOUT,
     DEFAULT_STREAM_AUDIO,
     DEFAULT_URL,
     DOMAIN,
     MODELS,
+    PLAYBACK_FORMAT_LABELS,
+    PLAYBACK_SAME,
     PROVIDER_CUSTOM,
     PROVIDER_OPENAI,
     PROVIDER_PRESETS,
+    REQUEST_TIMEOUT_MAX,
+    REQUEST_TIMEOUT_MIN,
     SPEED_MAX,
     SPEED_MIN,
     UNIQUE_ID,
@@ -76,6 +84,7 @@ from .const import (
 )
 from .entry_titles import account_name_from_title, entry_title
 from .exceptions import OpenAIAuthError, OpenAITTSError
+from .pcm_wav import default_playback_format_for
 from .selector_options import ensure_selectable
 from .streaming import PIPELINEABLE_FORMATS
 from .voice_listing import (
@@ -96,6 +105,34 @@ def _gain_selector() -> Any:
             "step": GAIN_DB_STEP,
             "unit_of_measurement": "dB",
             "mode": "slider",
+        }
+    })
+
+
+def _playback_selector(saved: str | None = None) -> Any:
+    """The playback format picker shared by the create and the reconfigure forms.
+
+    ``saved`` is kept selectable when it is not among the options, so a
+    reconfigure never rewrites it to whatever the frontend falls back to.
+    """
+    return selector({
+        "select": {
+            "options": ensure_selectable(PLAYBACK_FORMAT_LABELS, saved),
+            "mode": "dropdown",
+            "sort": False,
+        }
+    })
+
+
+def _request_timeout_selector() -> Any:
+    """The request timeout box shared by the create and the reconfigure forms."""
+    return selector({
+        "number": {
+            "min": REQUEST_TIMEOUT_MIN,
+            "max": REQUEST_TIMEOUT_MAX,
+            "step": 1,
+            "unit_of_measurement": "s",
+            "mode": "box",
         }
     })
 
@@ -379,11 +416,19 @@ class OpenAITTSConfigFlow(ConfigFlow, domain=DOMAIN):
         else:
             url_field = vol.Required(CONF_URL, default=url_default)
 
-        return vol.Schema({
+        fields: dict[Any, Any] = {
             vol.Optional("name", default=name_default): str,
             api_key_field: str,
             url_field: str,
-        })
+        }
+        if preset.get("supports_request_timeout"):
+            timeout_default = (user_input or {}).get(
+                CONF_REQUEST_TIMEOUT, DEFAULT_REQUEST_TIMEOUT
+            )
+            fields[
+                vol.Optional(CONF_REQUEST_TIMEOUT, default=timeout_default)
+            ] = _request_timeout_selector()
+        return vol.Schema(fields)
 
     # Options flow removed - all entries use reconfigure
     
@@ -630,11 +675,30 @@ class OpenAITTSConfigFlow(ConfigFlow, domain=DOMAIN):
         current_name = account_name_from_title(
             reconfigure_entry.title or "", PROVIDER_PRESETS.values()
         )
-        schema = vol.Schema({
+        fields: dict[Any, Any] = {
             vol.Optional("name", description={"suggested_value": current_name}): str,
             vol.Optional(CONF_API_KEY, description={"suggested_value": current_data.get(CONF_API_KEY, "")}): str,
             vol.Optional(CONF_URL, description={"suggested_value": current_data.get(CONF_URL, DEFAULT_URL)}): str,
-        })
+        }
+        # The preset the entry resolves to now, as the submit above
+        # works it out: the stored one, or the one its URL implies.
+        current_preset = PROVIDER_PRESETS.get(
+            current_data.get(CONF_PROVIDER) or ""
+        ) or PROVIDER_PRESETS[
+            PROVIDER_OPENAI
+            if is_openai_endpoint(current_data.get(CONF_URL))
+            else PROVIDER_CUSTOM
+        ]
+        if current_preset.get("supports_request_timeout"):
+            fields[
+                vol.Optional(
+                    CONF_REQUEST_TIMEOUT,
+                    default=current_data.get(
+                        CONF_REQUEST_TIMEOUT, DEFAULT_REQUEST_TIMEOUT
+                    ),
+                )
+            ] = _request_timeout_selector()
+        schema = vol.Schema(fields)
         
         return self.async_show_form(
             step_id="reconfigure",
@@ -1002,6 +1066,11 @@ class OpenAITTSProfileSubentryFlow(ConfigSubentryFlow):
                 "sort": False,
             }
         })
+        step2_fields[
+            vol.Optional(
+                CONF_PLAYBACK_FORMAT, default=default_playback_format_for(preset)
+            )
+        ] = _playback_selector()
         # Sentence pipelining. Offered on every streaming-capable preset,
         # because the format it depends on is chosen on this same form
         # and so cannot gate a field rendered alongside it. An
@@ -1015,6 +1084,9 @@ class OpenAITTSProfileSubentryFlow(ConfigSubentryFlow):
             ] = selector({"boolean": {}})
             step2_fields[
                 vol.Optional("stream_pipelining", default=False)
+            ] = selector({"boolean": {}})
+            step2_fields[
+                vol.Optional(CONF_SPLIT_COMPLETE, default=False)
             ] = selector({"boolean": {}})
         step2_schema = vol.Schema(step2_fields)
 
@@ -1350,6 +1422,12 @@ class OpenAITTSProfileSubentryFlow(ConfigSubentryFlow):
                 "sort": False,
             }
         })
+        # A profile saved before the setting existed has none, and plays
+        # unconverted, so that is what the form shows for it.
+        existing_playback = existing_data.get(CONF_PLAYBACK_FORMAT) or PLAYBACK_SAME
+        step2_fields[
+            vol.Optional(CONF_PLAYBACK_FORMAT, default=existing_playback)
+        ] = _playback_selector(existing_playback)
         if preset.get("supports_streaming", True):
             step2_fields[
                 vol.Optional(
@@ -1363,6 +1441,12 @@ class OpenAITTSProfileSubentryFlow(ConfigSubentryFlow):
                 vol.Optional(
                     "stream_pipelining",
                     default=existing_data.get(CONF_STREAM_PIPELINING, False),
+                )
+            ] = selector({"boolean": {}})
+            step2_fields[
+                vol.Optional(
+                    CONF_SPLIT_COMPLETE,
+                    default=existing_data.get(CONF_SPLIT_COMPLETE, False),
                 )
             ] = selector({"boolean": {}})
         step2_schema = vol.Schema(step2_fields)

@@ -15,6 +15,7 @@ from typing import Any
 from homeassistant.const import CONF_API_KEY as CONF_API_KEY
 from homeassistant.const import CONF_URL as CONF_URL
 
+from .pcm_wav import PLAYBACK_SAME as PLAYBACK_SAME
 from .realtime_protocol import SPEED_MAX as REALTIME_SPEED_MAX
 
 DOMAIN = "openai_tts"
@@ -46,6 +47,14 @@ CONF_STREAM_AUDIO = "stream_audio"
 DEFAULT_STREAM_AUDIO = True
 DEFAULT_SEND_VOICE = True
 CONF_PROVIDER = "provider"  # provider preset key, e.g. "openai", "mistral", "custom"
+# How long the speech engine waits for a server to answer, in seconds.
+# A self-hosted server that loads its model on the first request after
+# being idle can take a minute or more (#85). Stored on the parent entry,
+# and offered only on presets with ``supports_request_timeout``.
+CONF_REQUEST_TIMEOUT = "request_timeout"
+DEFAULT_REQUEST_TIMEOUT = 30
+REQUEST_TIMEOUT_MIN = 10
+REQUEST_TIMEOUT_MAX = 300
 DEFAULT_URL = "https://api.openai.com/v1/audio/speech"
 
 # The speed range of the profile slider, which is what OpenAI's speech
@@ -346,6 +355,8 @@ PROVIDER_PRESETS: dict[str, dict[str, Any]] = {
         # ``speed`` on the OpenAI-compatible wrapper. Extra payload
         # off because the request schema is fixed.
         "supports_streaming": True,
+        # Self-hosted servers may load their model on demand (#85).
+        "supports_request_timeout": True,
         "supports_speed": True,
         "supports_extra_payload": False,
         # ``GET /v1/audio/voices`` returns ``{"voices": [...]}`` with
@@ -385,6 +396,8 @@ PROVIDER_PRESETS: dict[str, dict[str, Any]] = {
         "allowed_formats": ["mp3", "opus", "wav"],
         "max_text_length": None,
         "supports_streaming": True,
+        # Self-hosted servers may load their model on demand (#85).
+        "supports_request_timeout": True,
         "supports_speed": True,
         "supports_extra_payload": True,
         # The request may leave the ``voice`` key out. Only self-hosted
@@ -490,6 +503,8 @@ PROVIDER_PRESETS: dict[str, dict[str, Any]] = {
         "allowed_formats": None,
         "max_text_length": None,
         "supports_streaming": True,
+        # Self-hosted servers may load their model on demand (#85).
+        "supports_request_timeout": True,
         "supports_speed": True,
         "supports_extra_payload": True,
         # The request may leave the ``voice`` key out. Only self-hosted
@@ -826,6 +841,20 @@ AUDIO_FORMAT_LABELS: list[dict[str, str]] = [
 ]
 DEFAULT_AUDIO_FORMAT = "mp3"
 
+# The format Home Assistant hands to the player, which may differ from
+# the format requested from the provider. Home Assistant converts with
+# its own ffmpeg while the audio streams. Some players accept only a few
+# formats: Assist in Safari and the iOS app plays mp3 from the TTS proxy
+# but nothing in wav (#87), and the Realtime and Groq presets cannot
+# produce mp3 themselves. Voice assistant satellites ask for their own
+# format and are not affected by this setting.
+CONF_PLAYBACK_FORMAT = "playback_format"
+DEFAULT_PLAYBACK_FORMAT = PLAYBACK_SAME
+PLAYBACK_FORMAT_LABELS: list[dict[str, str]] = [
+    {"value": PLAYBACK_SAME, "label": "Same as the audio format"},
+    {"value": "mp3", "label": "MP3 (plays on every player and browser)"},
+]
+
 # Maps each user-selectable audio format to the ffmpeg codec / muxer flags
 # used when we emit that format. ``container_args`` is appended after the
 # filter graph; ``codec_args`` carries the encoder-specific switches.
@@ -905,6 +934,18 @@ DEFAULT_ANNOUNCE_MODE = True
 # sentence, and aac loses samples at the seam. See
 # ``streaming.PIPELINEABLE_FORMATS``.
 CONF_STREAM_PIPELINING = "stream_pipelining"
+
+# Keep pipelining a reply that arrived complete, so its first sentence
+# still goes out alone (#83). Off by default, because a fast cloud voice
+# gains nothing and the reply loses the context of one request. Has an
+# effect only with ``CONF_STREAM_PIPELINING`` on.
+CONF_SPLIT_COMPLETE = "split_complete_replies"
+
+# Option ``openai_tts.say`` passes to a profile with the switch above on.
+# The volume hold needs one clip whose length can be measured, so the
+# service always gets a single request. Sent only to those profiles, so
+# the cache key of every other profile stays as it was.
+OPTION_WHOLE_CLIP = "whole_clip"
 
 # Profile name for sub-entries
 CONF_PROFILE_NAME = "profile_name"

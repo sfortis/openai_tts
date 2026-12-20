@@ -49,10 +49,12 @@ from .const import (
     CONF_MODEL,
     CONF_NORMALIZE_AUDIO,
     CONF_PROVIDER,
+    CONF_SPLIT_COMPLETE,
     CONF_URL,
     CONF_VOICE,
     DEFAULT_URL,
     DOMAIN,
+    OPTION_WHOLE_CLIP,
     is_openai_endpoint,
     migrating_flag,
     preset_for,
@@ -292,6 +294,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
                                 "chime": subentry.data.get(CONF_CHIME_ENABLE, False),
                                 "chime_sound": subentry.data.get(CONF_CHIME_SOUND, "threetone.mp3"),
                                 "normalize_audio": subentry.data.get(CONF_NORMALIZE_AUDIO, True),
+                                "split_complete": subentry.data.get(CONF_SPLIT_COMPLETE, False),
                             }
                             _LOGGER.debug("Found entity defaults from subentry: %s", entity_defaults)
                             break
@@ -351,6 +354,12 @@ def async_setup_services(hass: HomeAssistant) -> None:
 
         # Remove None values
         options = {k: v for k, v in options.items() if v is not None}
+        # A profile that splits complete replies would split this one as
+        # well, and the volume hold needs a single clip it can measure.
+        # The option goes only to those profiles, so every other
+        # profile's cache key stays as it was (#83).
+        if entity_defaults.get("split_complete"):
+            options[OPTION_WHOLE_CLIP] = True
 
         # Reject incompatible (model, voice) combos early so the
         # user sees an actionable error rather than an opaque

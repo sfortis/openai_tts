@@ -35,6 +35,11 @@ jobs:
       # not turn this job red on its own.
       - name: Install pytest
         run: pip install pytest==9.0.2
+      # The sentence pipeline tests import streaming.py, which needs the
+      # integration's own requirement. Pinned to the lowest version the
+      # manifest accepts.
+      - name: Install sentence-stream
+        run: pip install sentence-stream==1.3.0
       - name: Tests
         run: pytest -q
 

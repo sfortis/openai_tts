@@ -44,8 +44,15 @@ from .exceptions import (
 
 _LOGGER = logging.getLogger(__name__)
 
+# How long one attempt waits for the server, unless the entry sets its
+# own request timeout (#85). On the blocking path it bounds every socket
+# operation of the attempt. On the streaming path it bounds the connect,
+# and the wait for each read is at least ``STREAMING_TIMEOUT_SECONDS``.
 DEFAULT_TIMEOUT_SECONDS = 30
 STREAMING_TIMEOUT_SECONDS = 60
+# Time allowed on top of the attempts for a body that is still arriving
+# when the last attempt's socket timeout has not fired.
+_BLOCKING_MARGIN_SECONDS = 5
 INITIAL_BUFFER_BYTES = 1024
 
 # Retry knobs for transient failures (5xx, 429, network blips). Auth /
@@ -65,6 +72,34 @@ INITIAL_BUFFER_BYTES = 1024
 # would just turn dropped audio into longer silence.
 MAX_RETRIES = 1
 RETRY_DELAY_SECONDS = 1
+
+
+def blocking_budget_s(request_timeout: float | None) -> float:
+    """Longest a blocking synthesis may take with this request timeout.
+
+    Covers every attempt and the pause between them. The volume hold of
+    ``openai_tts.say`` waits this long for the clip length as well.
+    """
+    per_attempt = float(request_timeout or DEFAULT_TIMEOUT_SECONDS)
+    return (
+        per_attempt * (MAX_RETRIES + 1)
+        + RETRY_DELAY_SECONDS * MAX_RETRIES
+        + _BLOCKING_MARGIN_SECONDS
+    )
+
+
+def _is_timeout(exc: BaseException) -> bool:
+    """True when ``exc`` means the server did not answer in time.
+
+    A timeout is never retried. A self-hosted server that is still
+    loading its model would otherwise receive the same request twice
+    and work on both (#85). The cure for a slow server is a longer
+    request timeout, not a second request.
+    """
+    if isinstance(exc, (TimeoutError, asyncio.TimeoutError)):
+        return True
+    reason = getattr(exc, "reason", None)
+    return isinstance(reason, (TimeoutError, asyncio.TimeoutError))
 
 
 _VOICE_DELETED_PATTERNS = (
@@ -400,6 +435,7 @@ class OpenAITTSEngine:
         speed: float,
         url: str,
         hass: Optional[HomeAssistant] = None,
+        request_timeout: float | None = None,
     ) -> None:
         self._api_key = api_key
         self._voice = voice
@@ -407,12 +443,20 @@ class OpenAITTSEngine:
         self._speed = speed
         self._url = url
         self._hass = hass
+        self._request_timeout = float(request_timeout or DEFAULT_TIMEOUT_SECONDS)
         self._builder = _RequestBuilder(api_key, voice, model, speed)
 
-    @staticmethod
-    def blocking_timeout_s(text: str) -> float:
-        """How long the blocking path may take to synthesise ``text``."""
-        return float(DEFAULT_TIMEOUT_SECONDS)
+    def blocking_timeout_s(self, text: str) -> float:
+        """How long the blocking path may take to synthesise ``text``.
+
+        The budget covers every attempt and the pause between them. It
+        used to equal a single attempt, so the caller gave up while the
+        retry was still running (#85). A timed out attempt is not
+        retried, but an attempt that fails quickly with a server or
+        network error can still be followed by one that runs the full
+        request timeout.
+        """
+        return blocking_budget_s(self._request_timeout)
 
     def get_tts(
         self,
@@ -464,7 +508,7 @@ class OpenAITTSEngine:
                     headers=headers,
                     method="POST",
                 )
-                with urlopen(req, timeout=DEFAULT_TIMEOUT_SECONDS) as resp:
+                with urlopen(req, timeout=self._request_timeout) as resp:
                     body = resp.read()
                     content_type = resp.headers.get("Content-Type", "")
                     if "application/json" in content_type.lower():
@@ -497,7 +541,7 @@ class OpenAITTSEngine:
                     "Network error fetching TTS audio (attempt %d/%d): %s",
                     attempt + 1, MAX_RETRIES + 1, net_err,
                 )
-                if attempt >= MAX_RETRIES:
+                if attempt >= MAX_RETRIES or _is_timeout(net_err):
                     raise OpenAINetworkError(
                         f"Network error fetching TTS audio: {net_err}"
                     ) from net_err
@@ -513,6 +557,11 @@ class OpenAITTSEngine:
                     "Unknown error fetching TTS audio (attempt %d/%d): %s",
                     attempt + 1, MAX_RETRIES + 1, exc,
                 )
+                if _is_timeout(exc):
+                    raise OpenAINetworkError(
+                        f"TTS server did not answer within "
+                        f"{self._request_timeout:.0f} s"
+                    ) from exc
                 if attempt >= MAX_RETRIES:
                     raise OpenAITTSError(
                         f"Unknown error fetching TTS audio: {exc}"
@@ -679,7 +728,16 @@ class OpenAITTSEngine:
                     self._url,
                     json=payload,
                     headers=headers,
-                    timeout=aiohttp.ClientTimeout(total=STREAMING_TIMEOUT_SECONDS),
+                    # No total limit, which would cut off a long clip that
+                    # is still arriving. Each read may wait as long as a
+                    # cold server needs to produce its first audio.
+                    timeout=aiohttp.ClientTimeout(
+                        total=None,
+                        sock_connect=self._request_timeout,
+                        sock_read=max(
+                            self._request_timeout, STREAMING_TIMEOUT_SECONDS
+                        ),
+                    ),
                 )
             except asyncio.CancelledError:
                 _LOGGER.warning("TTS streaming connect was cancelled")
@@ -689,7 +747,7 @@ class OpenAITTSEngine:
                     "Network error opening TTS stream (attempt %d/%d): %s",
                     attempt + 1, max_retries + 1, e,
                 )
-                if attempt >= max_retries:
+                if attempt >= max_retries or _is_timeout(e):
                     raise OpenAINetworkError(
                         f"Network error opening TTS stream: {e}"
                     ) from e

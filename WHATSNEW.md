@@ -1,7 +1,11 @@
-## v3.12
+## v3.13b1
 
-- Add an OpenAI Realtime preset as a preview (feedback welcome), which reads announcements with gpt-realtime-2.1-mini, the replacement OpenAI names for the speech models it retires on 6 January 2027
-- Explain in the OpenAI retirement warning how to move a TTS agent to the OpenAI Realtime preset
-- Show the Music Assistant warning also for announcements made with announce mode off
-- Allow the same API key on two entries with different endpoints
-- Fix a valid pcm clip sometimes being refused as an error response
+- Add a playback format setting to every TTS agent, which lets Home Assistant convert the audio to MP3 for players that cannot play the provider's format, such as Assist in Safari and the iOS app
+- Start new OpenAI Realtime and Groq TTS agents on MP3 playback
+- Add a request timeout setting to Kokoro, Chatterbox and Custom entries, for servers that load their model on the first request after being idle
+- Wait for the retry of a failed request instead of giving up while it runs
+- Stop sending the same request again to a server that did not answer in time
+- Keep the announcement volume set until a slow server has answered, instead of restoring it after a minute
+- Stop cutting off a long streamed clip after 60 seconds
+- Add an option to split replies that are already complete into sentences, so a slow server starts speaking sooner
+- Add a Lokutor preset

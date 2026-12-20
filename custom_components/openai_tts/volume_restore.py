@@ -57,9 +57,11 @@ from .cache import DURATION_FAILED_SENTINEL, clear_stale_failure, lookup_duratio
 from .const import (
     CONF_ANNOUNCE_MODE,
     CONF_PAUSE_PLAYBACK,
+    CONF_REQUEST_TIMEOUT,
     CONF_VOLUME_RESTORE,
     DEFAULT_ANNOUNCE_MODE,
 )
+from .openaitts_engine import blocking_budget_s
 from .repairs import warn_music_assistant_twins
 from .utils import (
     call_media_player_service,
@@ -499,6 +501,22 @@ def _resolve_config_entry(
     if registry_entry is None or registry_entry.config_entry_id is None:
         return None
     return hass.config_entries.async_get_entry(registry_entry.config_entry_id)
+
+
+# The least the volume hold waits for the clip length. It was the only
+# limit before entries could set their own request timeout.
+_DURATION_WAIT_MIN_S = 60.0
+
+
+def _duration_wait_s(entry: ConfigEntry | None) -> float:
+    """How long the volume hold waits for the clip length to be known.
+
+    A self-hosted server with a long request timeout may take longer
+    than a minute to answer. Giving up earlier restored the volume and
+    resumed the music before the announcement started (#85).
+    """
+    timeout = entry.data.get(CONF_REQUEST_TIMEOUT) if entry else None
+    return max(_DURATION_WAIT_MIN_S, blocking_budget_s(timeout))
 
 
 def _resolve_profile_flag(
@@ -1678,6 +1696,7 @@ async def announce(
     _abort_if_persistent_failure(hass, tts_entity)
 
     owning_entry = _resolve_config_entry(hass, tts_entity)
+    duration_wait_s = _duration_wait_s(owning_entry)
 
     restore_enabled = (
         tts_volume is not None
@@ -1935,7 +1954,8 @@ async def announce(
             started_by = max(returned_at)
             if duration_ms is None:
                 duration_ms = await _wait_for_duration_ms(
-                    hass, tts_entity, message, options, timeout_s=60.0,
+                    hass, tts_entity, message, options,
+                    timeout_s=duration_wait_s,
                 )
                 generation_failed = duration_ms == DURATION_FAILED_SENTINEL
                 if duration_ms is not None and not generation_failed:
@@ -2096,7 +2116,7 @@ async def announce(
         # speakers reported themselves.
         resolved_ms = await _wait_for_duration_ms(
             hass, tts_entity, message, options,
-            media_players=available_players, timeout_s=60.0,
+            media_players=available_players, timeout_s=duration_wait_s,
         )
         if resolved_ms == DURATION_FAILED_SENTINEL:
             # Written by this attempt, since the pre-speak clear removed
