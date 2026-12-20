@@ -50,6 +50,12 @@ _LOGGER = logging.getLogger(__name__)
 # and the wait for each read is at least ``STREAMING_TIMEOUT_SECONDS``.
 DEFAULT_TIMEOUT_SECONDS = 30
 STREAMING_TIMEOUT_SECONDS = 60
+# Longest a streamed request may run from start to the last byte. No
+# real clip comes close: a reply at the input limit of 4096 characters
+# is about five minutes of speech, and arrives faster than it plays.
+# Without a limit, a server that keeps sending a few bytes at a time
+# would hold the stream and its buffered audio open for good.
+STREAMING_TOTAL_LIMIT_SECONDS = 600
 # Time allowed on top of the attempts for a body that is still arriving
 # when the last attempt's socket timeout has not fired.
 _BLOCKING_MARGIN_SECONDS = 5
@@ -680,6 +686,15 @@ class OpenAITTSEngine:
                         chunks_received, total_bytes,
                     )
                     raise
+                except aiohttp.ServerTimeoutError:
+                    # One read waited too long. Its own message says so.
+                    raise
+                except asyncio.TimeoutError as err:
+                    raise OpenAINetworkError(
+                        f"TTS stream did not finish within "
+                        f"{STREAMING_TOTAL_LIMIT_SECONDS} s "
+                        f"({total_bytes} bytes received)"
+                    ) from err
 
                 _LOGGER.debug(
                     "Finished streaming: %d chunks, %d total bytes",
@@ -728,11 +743,12 @@ class OpenAITTSEngine:
                     self._url,
                     json=payload,
                     headers=headers,
-                    # No total limit, which would cut off a long clip that
-                    # is still arriving. Each read may wait as long as a
-                    # cold server needs to produce its first audio.
+                    # The total limit is far above any real clip, so it
+                    # does not cut off a long one that is still arriving.
+                    # Each read may wait as long as a cold server needs
+                    # to produce its first audio.
                     timeout=aiohttp.ClientTimeout(
-                        total=None,
+                        total=STREAMING_TOTAL_LIMIT_SECONDS,
                         sock_connect=self._request_timeout,
                         sock_read=max(
                             self._request_timeout, STREAMING_TIMEOUT_SECONDS
