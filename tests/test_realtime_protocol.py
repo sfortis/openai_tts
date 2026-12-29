@@ -198,3 +198,24 @@ def test_key_fragments_are_masked_in_error_messages():
     assert redact_keys("Rate limit reached for gpt-realtime-2.1-mini") == (
         "Rate limit reached for gpt-realtime-2.1-mini"
     )
+
+
+def test_introduction_item_is_recognised_before_its_audio():
+    added = parse_event({
+        "type": "response.output_item.added",
+        "item": {"id": "item_1", "type": "message", "phase": "commentary"},
+    })
+    assert (added.kind, added.item_id) == ("commentary", "item_1")
+
+
+def test_item_with_the_text_or_without_a_phase_is_not_commentary():
+    for item in ({"id": "item_2", "phase": "final_answer"}, {"id": "item_2"}, None):
+        assert parse_event({"type": "response.output_item.added", "item": item}).kind == "other"
+
+
+def test_audio_and_transcript_carry_their_item():
+    audio = parse_event({"type": "response.output_audio.delta", "delta": "", "item_id": "item_2"})
+    words = parse_event({
+        "type": "response.output_audio_transcript.delta", "delta": "Hi", "item_id": "item_2",
+    })
+    assert audio.item_id == words.item_id == "item_2"

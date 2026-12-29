@@ -32,6 +32,12 @@ with ``response.done``. Measured on 2026-11-11 against
   or added a sentence before it, and wording the instruction
   differently made no measurable difference. The engine therefore
   checks the transcript
+- a reply can hold two items, an introduction such as "Let me read
+  this" and the text. The introduction then has the phase
+  ``commentary``, which ``response.output_item.added`` carries before
+  any audio of the item (measured on 2026-12-29). The engine leaves that
+  item out. An introduction can also sit inside the ``final_answer``
+  item, where only the transcript shows it
 - audio is generated about eight times faster than it plays, and
   arrives in deltas of at most 19 KB
 
@@ -78,6 +84,9 @@ _AUTH_CODES = frozenset({"invalid_api_key", "invalid_authentication"})
 _QUOTA_CODES = frozenset({"insufficient_quota", "billing_hard_limit_reached"})
 _RATE_LIMIT_CODES = frozenset({"rate_limit_exceeded"})
 _SERVER_TYPES = frozenset({"server_error"})
+
+# The phase of an output item in which the model speaks for itself.
+_PHASE_COMMENTARY = "commentary"
 
 ERROR_AUTH = "auth"
 ERROR_QUOTA = "quota"
@@ -167,24 +176,39 @@ def build_request_events(
 class ServerEvent:
     """What one server event means for a read-aloud request.
 
-    ``kind`` is ``audio``, ``transcript``, ``done``, ``error`` or
-    ``other``. ``audio`` carries decoded pcm, ``transcript`` a piece of
-    the transcript, and ``error`` the error object of the event.
+    ``kind`` is ``audio``, ``transcript``, ``commentary``, ``done``,
+    ``error`` or ``other``. ``audio`` carries decoded pcm, ``transcript``
+    a piece of the transcript, and ``error`` the error object of the
+    event. ``commentary`` announces that the item ``item_id`` holds the
+    model's own words and not the text. ``item_id`` tells which item
+    ``audio`` and ``transcript`` belong to.
     """
 
     kind: str
     audio: bytes = b""
     text: str = ""
     error: dict | None = None
+    item_id: str | None = None
 
 
 def parse_event(event: dict) -> ServerEvent:
     """Classify one decoded server event."""
     event_type = event.get("type")
+    if event_type == "response.output_item.added":
+        item = event.get("item") or {}
+        if item.get("phase") == _PHASE_COMMENTARY:
+            return ServerEvent("commentary", item_id=item.get("id"))
+        return ServerEvent("other")
     if event_type == "response.output_audio.delta":
-        return ServerEvent("audio", audio=base64.b64decode(event.get("delta", "")))
+        return ServerEvent(
+            "audio",
+            audio=base64.b64decode(event.get("delta", "")),
+            item_id=event.get("item_id"),
+        )
     if event_type == "response.output_audio_transcript.delta":
-        return ServerEvent("transcript", text=event.get("delta", ""))
+        return ServerEvent(
+            "transcript", text=event.get("delta", ""), item_id=event.get("item_id")
+        )
     if event_type == "error":
         return ServerEvent("error", error=event.get("error") or {})
     if event_type == "response.done":

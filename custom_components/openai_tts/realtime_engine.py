@@ -293,7 +293,15 @@ class OpenAIRealtimeEngine:
     async def _read_reply(
         self, ws: aiohttp.ClientWebSocketResponse, text: str
     ) -> AsyncGenerator[bytes, None]:
-        """Yield the audio of the reply, then check its transcript."""
+        """Yield the audio of the reply, then check its transcript.
+
+        Items in which the model speaks for itself, such as "Let me read
+        this", are left out. When a reply holds nothing else, that audio
+        is yielded at the end, because it may well be the text.
+        """
+        commentary_ids: set[str] = set()
+        commentary_audio: list[bytes] = []
+        commentary_transcript: list[str] = []
         buffered: list[bytes] = []
         buffered_size = 0
         flushed = False
@@ -304,7 +312,7 @@ class OpenAIRealtimeEngine:
 
         while True:
             timeout = RECEIVE_TIMEOUT_SECONDS
-            if total == 0:
+            if total == 0 and not commentary_audio:
                 timeout = min(timeout, first_audio_deadline - loop.time())
                 if timeout <= 0:
                     raise OpenAIRequestTimeoutError(
@@ -329,6 +337,16 @@ class OpenAIRealtimeEngine:
 
             if event.kind == "error":
                 raise _error_from_server(event.error or {})
+            if event.kind == "commentary":
+                if event.item_id:
+                    commentary_ids.add(event.item_id)
+                continue
+            if event.kind in ("audio", "transcript") and event.item_id in commentary_ids:
+                if event.kind == "audio":
+                    commentary_audio.append(event.audio)
+                else:
+                    commentary_transcript.append(event.text)
+                continue
             if event.kind == "transcript":
                 transcript.append(event.text)
                 continue
@@ -349,6 +367,16 @@ class OpenAIRealtimeEngine:
 
         if buffered:
             yield b"".join(buffered)
+        left_out = bool(commentary_audio) and total > 0
+        if left_out:
+            _LOGGER.debug(
+                "Left out words the model added in a separate item: %r",
+                "".join(commentary_transcript)[:_LOG_TEXT_CHARS],
+            )
+        elif commentary_audio:
+            transcript = commentary_transcript
+            total = sum(map(len, commentary_audio))
+            yield b"".join(commentary_audio)
         if total == 0:
             raise OpenAIInvalidResponseError("The Realtime reply had no audio")
 
@@ -359,9 +387,10 @@ class OpenAIRealtimeEngine:
             # without debug logging. The words follow at debug level.
             _LOGGER.warning(
                 "The Realtime model did not read the text word for word: "
-                "%d words in the text, %d spoken. Turn on debug logging "
-                "to see both",
+                "%d words in the text, %d spoken, separate commentary left "
+                "out: %s. Turn on debug logging to see both",
                 len(text.split()), len(spoken.split()),
+                "yes" if left_out else "no",
             )
             _LOGGER.debug(
                 "Text: %r. Spoken: %r",
