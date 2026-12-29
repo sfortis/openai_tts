@@ -47,7 +47,7 @@ from .api_health import (
     OpenAITTSHealthTracker,
     health_tracker_for,
 )
-from .const import CONF_PROVIDER, DOMAIN, preset_for
+from .const import DOMAIN, effective_provider, preset_for
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -104,7 +104,7 @@ class OpenAITTSAPIStatusSensor(
         # Falls back to the OpenAI preset for entries with no
         # CONF_PROVIDER (created before the wizard) so the historical
         # name stays put for those.
-        preset = preset_for(entry.data.get(CONF_PROVIDER))
+        preset = preset_for(effective_provider(entry.data))
         provider_label = preset["label"]
         self._attr_device_info = {
             "identifiers": {(DOMAIN, f"{tracker.entry_id}_health")},

@@ -1,6 +1,7 @@
 """
 Constants for OpenAI TTS custom component
 """
+from collections.abc import Mapping
 from typing import Any
 
 # Two of these live in Home Assistant's own const module with exactly
@@ -15,6 +16,7 @@ from typing import Any
 from homeassistant.const import CONF_API_KEY as CONF_API_KEY
 from homeassistant.const import CONF_URL as CONF_URL
 
+from .endpoint_rules import is_websocket_url
 from .pcm_wav import PLAYBACK_SAME as PLAYBACK_SAME
 from .realtime_protocol import SPEED_MAX as REALTIME_SPEED_MAX
 
@@ -525,6 +527,20 @@ def preset_for(provider_key: str | None) -> dict[str, Any]:
     if not provider_key:
         return PROVIDER_PRESETS[PROVIDER_OPENAI]
     return PROVIDER_PRESETS.get(provider_key, PROVIDER_PRESETS[PROVIDER_OPENAI])
+
+
+def effective_provider(data: Mapping[str, Any]) -> str | None:
+    """Return the preset key that applies to an entry's ``data``.
+
+    A WebSocket address always means the Realtime preset, because no
+    other engine can talk to it. Without this, an OpenAI entry that was
+    pointed at the Realtime address offered mp3 and the speech models,
+    and every call failed. Entries created before the presets existed
+    have no key, and the answer for them is ``None``.
+    """
+    if is_websocket_url(data.get(CONF_URL)):
+        return PROVIDER_OPENAI_REALTIME
+    return data.get(CONF_PROVIDER)
 
 
 def voice_may_be_omitted(provider_key: str | None) -> bool:

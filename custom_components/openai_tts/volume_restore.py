@@ -36,6 +36,7 @@ from homeassistant.components.media_player import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     ATTR_SUPPORTED_FEATURES,
+    EVENT_CALL_SERVICE,
     STATE_IDLE,
     STATE_OFF,
     STATE_STANDBY,
@@ -61,7 +62,9 @@ from .const import (
     CONF_VOLUME_RESTORE,
     DEFAULT_ANNOUNCE_MODE,
 )
+from .held_volumes import HeldVolumes
 from .openaitts_engine import blocking_budget_s
+from .playback_requests import may_concern, starts_playback
 from .repairs import warn_music_assistant_twins
 from .utils import (
     call_media_player_service,
@@ -137,11 +140,53 @@ _SPEAKER_GATES: Dict[str, asyncio.Lock] = {}
 # How long to wait for a speaker to come free. It has to outlast the
 # longest legitimate announcement, which is bounded by the duration
 # lookup (up to 60 s when our cache misses and Home Assistant's hits)
-# plus the hold for the clip itself.
+# plus the hold for the clip itself. An entry with a long request timeout
+# needs more, see ``_gate_timeout_s``.
 _ANNOUNCE_GATE_TIMEOUT_S = 90.0
 
+# The timeout of the announcement that holds each speaker now. An entry
+# with a long request timeout may hold a speaker longer than another entry
+# would wait for it, so a waiting call uses the larger of the two.
+_GATE_HOLDER_TIMEOUTS: Dict[str, float] = {}
 
-async def _acquire_speaker_gate(entity_ids: List[str]) -> List[str]:
+# The part of the gate timeout that is left for the clip itself.
+_ANNOUNCE_GATE_CLIP_S = 30.0
+
+# The real level of every speaker that an announcement has changed. The
+# gate can time out on a very long announcement, and the next one must
+# not take the announcement volume for the speaker's own.
+_HELD_VOLUMES = HeldVolumes()
+
+# Restorers of the announcements that are running now, oldest first. One
+# that ends while another still uses its speaker hands the music over.
+_ACTIVE_RESTORERS: List["_VolumeRestorer"] = []
+
+# Speakers that this module is resuming at this moment, so that no other
+# announcement takes the call for somebody's request.
+_RESUMING: Set[str] = set()
+
+# How long to wait for a speaker that was unavailable when its volume had
+# to be restored. Past this the level is left alone, because the user has
+# most likely noticed and set it.
+_RESTORE_LATER_LIMIT_S = 1800.0
+
+# The first pause before a failed restore is tried again. It doubles with
+# every attempt.
+_RESTORE_RETRY_S = 5.0
+
+# How far the reported level may be from the announcement volume and
+# still count as that volume. Speakers round to their own steps.
+_SAME_LEVEL_TOLERANCE = 0.04
+
+
+def _gate_timeout_s(duration_wait_s: float) -> float:
+    """How long an announcement waits for a busy speaker."""
+    return max(_ANNOUNCE_GATE_TIMEOUT_S, duration_wait_s + _ANNOUNCE_GATE_CLIP_S)
+
+
+async def _acquire_speaker_gate(
+    entity_ids: List[str], timeout_s: float = _ANNOUNCE_GATE_TIMEOUT_S
+) -> List[str]:
     """Take the announcement lock for each speaker, in a fixed order.
 
     Sorting the ids matters: two announcements covering the same pair of
@@ -151,12 +196,12 @@ async def _acquire_speaker_gate(entity_ids: List[str]) -> List[str]:
     A speaker that does not come free within the timeout is used
     anyway, with a warning. Waiting forever would mean losing the
     announcement entirely, and a message the user never hears is worse
-    than a volume level that may need correcting afterwards.
+    than two that overlap.
 
     Returns the ids actually locked, to hand to ``_release_speaker_gate``.
     """
     loop = asyncio.get_running_loop()
-    deadline = loop.time() + _ANNOUNCE_GATE_TIMEOUT_S
+    began = loop.time()
     acquired: List[str] = []
     try:
         for entity_id in sorted(entity_ids):
@@ -164,9 +209,11 @@ async def _acquire_speaker_gate(entity_ids: List[str]) -> List[str]:
             if not lock.locked():
                 await lock.acquire()
                 acquired.append(entity_id)
+                _GATE_HOLDER_TIMEOUTS[entity_id] = timeout_s
                 continue
 
-            remaining = deadline - loop.time()
+            limit_s = max(timeout_s, _GATE_HOLDER_TIMEOUTS.get(entity_id, 0.0))
+            remaining = began + limit_s - loop.time()
             _LOGGER.debug(
                 "%s is busy with another announcement, waiting up to %.1fs",
                 entity_id, max(0.0, remaining),
@@ -174,8 +221,7 @@ async def _acquire_speaker_gate(entity_ids: List[str]) -> List[str]:
             if remaining <= 0:
                 _LOGGER.warning(
                     "Gave up waiting for %s to finish its previous "
-                    "announcement; announcing anyway, so its volume may "
-                    "not restore correctly",
+                    "announcement; announcing anyway",
                     entity_id,
                 )
                 continue
@@ -184,12 +230,12 @@ async def _acquire_speaker_gate(entity_ids: List[str]) -> List[str]:
             except TimeoutError:
                 _LOGGER.warning(
                     "%s did not finish its previous announcement within "
-                    "%.0fs; announcing anyway, so its volume may not "
-                    "restore correctly",
-                    entity_id, _ANNOUNCE_GATE_TIMEOUT_S,
+                    "%.0fs; announcing anyway",
+                    entity_id, limit_s,
                 )
                 continue
             acquired.append(entity_id)
+            _GATE_HOLDER_TIMEOUTS[entity_id] = timeout_s
     except BaseException:
         # Cancelled while queueing. Whatever was already locked has to
         # go back, or the speakers stay blocked for every later call.
@@ -371,6 +417,42 @@ async def _wait_for_volume_level(
         if asyncio.get_running_loop().time() >= deadline:
             return None
         await asyncio.sleep(poll_interval_s)
+
+
+async def _wait_for_level_report(
+    hass: HomeAssistant, entity_id: str, timeout_s: float
+) -> Optional[float]:
+    """Wait for a speaker to report a volume level, or return ``None``.
+
+    A speaker that is unavailable or switched off reports none. This one
+    waits on events, because it may wait for many minutes, unlike
+    ``_wait_for_volume_level``.
+    """
+    reported = asyncio.Event()
+
+    def _level(state: Any) -> Optional[float]:
+        if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+            return None
+        raw = state.attributes.get(ATTR_MEDIA_VOLUME_LEVEL)
+        try:
+            return None if raw is None else float(raw)
+        except (TypeError, ValueError):
+            return None
+
+    @callback
+    def _on_change(event: Event) -> None:
+        if _level(event.data.get("new_state")) is not None:
+            reported.set()
+
+    unsubscribe = async_track_state_change_event(hass, entity_id, _on_change)
+    try:
+        if _level(hass.states.get(entity_id)) is None:
+            await asyncio.wait_for(reported.wait(), timeout_s)
+        return _level(hass.states.get(entity_id))
+    except TimeoutError:
+        return None
+    finally:
+        unsubscribe()
 
 
 async def _wait_until_silent(
@@ -678,7 +760,55 @@ class _VolumeRestorer:
         # rather than while the paused music is still fading out. See
         # ``apply_deferred_volume``.
         self._deferred_volume: Optional[float] = None
+        # Targets whose original level is held in ``_HELD_VOLUMES`` on
+        # behalf of this announcement, with the level it set.
+        self._held: Dict[str, float] = {}
+        # Whether the pause and stop commands were sent. An announcement
+        # cancelled before that has nothing to resume.
+        self._pauses_sent = False
+        # Media of a speaker that an announcement which overlapped with
+        # this one had paused, see ``_hand_over``.
+        self._inherited_paused: Dict[str, Dict[str, Any]] = {}
+        self._inherited_stopped: Dict[str, Dict[str, Any]] = {}
+        # Whether a player may have taken the clip. ``announce()`` sets
+        # it. As long as it is False a paused player still holds its own
+        # media, and a plain ``media_play`` brings it back.
+        self.clip_delivered = False
+        # Inactive targets for which somebody asked for playback since
+        # the announcement began, see ``_watch_playback_requests``.
+        self._playback_requested: Set[str] = set()
+        self._stop_request_watch: Any = None
 
+    def _watch_playback_requests(self, entity_ids: Set[str]) -> None:
+        """Note every service call that starts playback on ``entity_ids``.
+
+        ``_stop_unintended_playback`` reads the result, so that music a
+        user or an automation starts right after the announcement is not
+        taken for the queue that Music Assistant resumes. The context of
+        the call cannot tell them apart: an automation that announces and
+        then starts the radio uses one context for both.
+        """
+        if not entity_ids or self._stop_request_watch is not None:
+            return
+
+        @callback
+        def _on_call(event: Event) -> None:
+            data = event.data.get("service_data") or {}
+            if not starts_playback(event.data.get("service") or "", data):
+                return
+            for eid in entity_ids:
+                if may_concern(data, eid, {*self.entity_ids, *_RESUMING}):
+                    self._playback_requested.add(eid)
+
+        self._stop_request_watch = self.hass.bus.async_listen(
+            EVENT_CALL_SERVICE, _on_call
+        )
+
+    def _end_request_watch(self) -> None:
+        """Stop listening for playback requests. Safe to call twice."""
+        if self._stop_request_watch is not None:
+            self._stop_request_watch()
+            self._stop_request_watch = None
 
     async def _service(
         self,
@@ -700,6 +830,7 @@ class _VolumeRestorer:
         return await set_media_player_volume(
             self.hass, entity_id, volume_level, force, context=self._context,
         )
+
     def _spawn(self, coro: Any, name: str) -> None:
         """Run ``coro`` in the background, tied to the config entry.
 
@@ -712,7 +843,7 @@ class _VolumeRestorer:
         if self._entry is not None:
             self._entry.async_create_background_task(self.hass, coro, name)
             return
-        self.hass.async_create_task(coro, name)
+        self.hass.async_create_background_task(coro, name)
 
     async def prepare(
         self,
@@ -860,7 +991,12 @@ class _VolumeRestorer:
                     self._was_inactive.add(entity_id)
                 continue
 
-            volume = attrs.get(ATTR_MEDIA_VOLUME_LEVEL)
+            # An announcement that is still running on this speaker has
+            # changed the reported level, so its record of the original
+            # wins.
+            volume = _HELD_VOLUMES.original(
+                entity_id, attrs.get(ATTR_MEDIA_VOLUME_LEVEL)
+            )
             if volume is not None:
                 self._original_volumes[entity_id] = float(volume)
             elif state.lower() == "off":
@@ -922,7 +1058,21 @@ class _VolumeRestorer:
                 # is the case that surfaced this.
                 can_pause = _supports_media_pause(self.hass, entity_id)
                 can_stop = _supports_media_stop(self.hass, entity_id)
-                if not can_pause and not can_stop:
+                playing_id = attrs.get("media_content_id") or ""
+                if _TTS_PROXY_MARKER in playing_id:
+                    # An earlier announcement that did not end within the
+                    # gate timeout. Recording it as the user's media
+                    # would replay that message afterwards.
+                    _LOGGER.debug(
+                        "prepare(): %s is still playing an earlier "
+                        "announcement, nothing to resume", entity_id,
+                    )
+                    if can_pause or can_stop:
+                        pause_tasks.append(self._service(
+                            "media_stop" if can_stop else SERVICE_MEDIA_PAUSE,
+                            entity_id,
+                        ))
+                elif not can_pause and not can_stop:
                     _LOGGER.debug(
                         "prepare(): %s supports neither pause nor stop, "
                         "leaving it playing",
@@ -987,6 +1137,8 @@ class _VolumeRestorer:
                         self._service(action, entity_id)
                     )
 
+        self._watch_playback_requests(self._was_inactive & skip_protection)
+
         if turn_on_tasks:
             await asyncio.gather(*turn_on_tasks, return_exceptions=True)
         # Block until ALL targets are out of off/unavailable. This
@@ -997,7 +1149,9 @@ class _VolumeRestorer:
             for entity_id in capture_after_on:
                 actual = await _wait_for_volume_level(self.hass, entity_id)
                 if actual is not None:
-                    self._original_volumes[entity_id] = actual
+                    self._original_volumes[entity_id] = (
+                        _HELD_VOLUMES.original(entity_id, actual)
+                    )
                     _LOGGER.debug(
                         "prepare(): %s woke up reporting vol=%.2f",
                         entity_id, actual,
@@ -1014,6 +1168,7 @@ class _VolumeRestorer:
                 "prepare(): awaiting %d pause task(s) before volume change",
                 len(pause_tasks),
             )
+            self._pauses_sent = True
             await asyncio.gather(*pause_tasks, return_exceptions=True)
             # Pause is dispatched, not done: the speaker goes on playing
             # for anywhere between a few milliseconds and a couple of
@@ -1142,11 +1297,22 @@ class _VolumeRestorer:
                     entity_id,
                 )
                 continue
-            if abs(current - target) > 0.01:
+            state = self.hass.states.get(entity_id)
+            reported = (
+                state.attributes.get(ATTR_MEDIA_VOLUME_LEVEL) if state else None
+            )
+            # Both are checked. An earlier announcement that still runs
+            # on this speaker leaves it at another level than its own.
+            if abs(current - target) > 0.01 or (
+                reported is not None and abs(float(reported) - target) > 0.01
+            ):
                 _LOGGER.info(
                     "Setting volume for %s -> %.2f", entity_id, target
                 )
                 self._volume_changed.add(entity_id)
+                if entity_id not in self._held:
+                    _HELD_VOLUMES.hold(entity_id, current)
+                self._held[entity_id] = target
                 tasks.append(self._set_volume(entity_id, target))
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
@@ -1292,11 +1458,16 @@ class _VolumeRestorer:
         Targets that were only snapshotted, never changed, still go
         through the comparison, so an announcement that touched nothing
         does not issue pointless service calls.
+
+        A speaker that another announcement is still using is left to
+        that one, which restores the same original level when it ends. A
+        speaker that is unavailable right now is restored once it is
+        back.
         """
         try:
-            if entity_id in self._volume_changed:
-                await self._set_volume(entity_id, original_volume, force=True
-                )
+            if entity_id in self._held:
+                return await self._restore_held(entity_id, original_volume)
+            if _HELD_VOLUMES.is_held(entity_id):
                 return True
             state, attrs = await get_media_player_state(self.hass, entity_id)
             if state is None or attrs is None:
@@ -1311,6 +1482,74 @@ class _VolumeRestorer:
         except Exception as exc:
             _LOGGER.error("Failed to restore volume for %s: %s", entity_id, exc)
             return False
+
+    async def _restore_held(self, entity_id: str, original_volume: float) -> bool:
+        """Put a speaker this announcement changed back to its own level."""
+        announced = self._held[entity_id]
+        if _HELD_VOLUMES.is_shared(entity_id):
+            _LOGGER.debug(
+                "Another announcement still uses %s and will restore its "
+                "volume", entity_id,
+            )
+            del self._held[entity_id]
+            _HELD_VOLUMES.release(entity_id)
+            self._volume_changed.discard(entity_id)
+            return True
+        # The hold ends only after the call. A cancellation during it
+        # leaves everything in place for the second pass.
+        restored = await self._set_volume(entity_id, original_volume, force=True)
+        del self._held[entity_id]
+        _HELD_VOLUMES.release(entity_id)
+        if restored:
+            _HELD_VOLUMES.forget(entity_id)
+            return True
+        self._volume_changed.discard(entity_id)
+        _LOGGER.warning(
+            "The volume of %s could not be restored to %.2f now, trying "
+            "again when the speaker answers", entity_id, original_volume,
+        )
+        self._spawn(
+            self._restore_later(entity_id, original_volume, announced),
+            f"openai_tts restore volume {entity_id}",
+        )
+        return False
+
+    async def _restore_later(
+        self, entity_id: str, original_volume: float, announced: float
+    ) -> None:
+        """Restore the volume of a speaker that did not take the command.
+
+        Waits for the speaker to report a level, which one that is
+        unavailable or switched off does not. The level is only changed
+        while it is still the one this announcement set. A different one
+        means that somebody has adjusted the speaker since. A newer
+        announcement on the speaker already knows the original level and
+        restores it itself.
+        """
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + _RESTORE_LATER_LIMIT_S
+        pause_s = _RESTORE_RETRY_S
+        try:
+            while (remaining := deadline - loop.time()) > 0:
+                level = await _wait_for_level_report(
+                    self.hass, entity_id, remaining
+                )
+                if (
+                    level is None
+                    or abs(level - announced) > _SAME_LEVEL_TOLERANCE
+                    or _HELD_VOLUMES.is_held(entity_id)
+                ):
+                    return
+                if await self._set_volume(entity_id, original_volume, force=True):
+                    _LOGGER.info(
+                        "Restored the volume of %s to %.2f",
+                        entity_id, original_volume,
+                    )
+                    return
+                await asyncio.sleep(pause_s)
+                pause_s *= 2
+        finally:
+            _HELD_VOLUMES.forget(entity_id)
 
     def _stop_unintended_playback(self) -> None:
         """Cancel auto-resume by platform-level announce flows.
@@ -1334,12 +1573,18 @@ class _VolumeRestorer:
         proxy URL while our own announcement is audible, and pausing
         there cuts the message off mid-sentence.
 
+        A target for which somebody asked for playback since the
+        announcement began is left alone too. Without that, an automation
+        that announced something and then started the radio had the radio
+        stopped again.
+
         Non-blocking by design. The immediate check is fired as a
         background task and the late-resume listener tears itself down
         on a timer, so ``openai_tts.say`` returns as soon as volumes
         are restored instead of waiting out the watch window.
         """
         if not self._was_inactive:
+            self._end_request_watch()
             return
 
         targets = {
@@ -1347,8 +1592,10 @@ class _VolumeRestorer:
             if eid not in self._paused_media
             and eid not in self._stopped_media
             and eid in self._native_announce_skipped
+            and eid not in self._playback_requested
         }
         if not targets:
+            self._end_request_watch()
             return
 
         handled: Set[str] = set()
@@ -1429,11 +1676,13 @@ class _VolumeRestorer:
         # later.
         remaining = targets - handled
         if not remaining:
+            self._end_request_watch()
             return
 
         disposers: List[Any] = []
 
         def _teardown() -> None:
+            self._end_request_watch()
             while disposers:
                 d = disposers.pop()
                 with contextlib.suppress(Exception):  # pragma: no cover
@@ -1446,6 +1695,8 @@ class _VolumeRestorer:
                 return
             eid = event.data.get("entity_id")
             if eid in handled or eid not in remaining:
+                return
+            if eid in self._playback_requested:
                 return
             if new_state.state not in (STATE_PLAYING, _BUFFERING_STATE):
                 return
@@ -1519,7 +1770,47 @@ class _VolumeRestorer:
             entity_id, timeout_s,
         )
 
+    def _hand_over(self) -> None:
+        """Leave paused media to a newer announcement on the same speaker.
+
+        Resuming it now would cut that announcement off, at its volume.
+        """
+        for media, name in (
+            (self._paused_media, "_inherited_paused"),
+            (self._stopped_media, "_inherited_stopped"),
+        ):
+            for eid in list(media):
+                heir = next(
+                    (
+                        other for other in reversed(_ACTIVE_RESTORERS)
+                        if other is not self and eid in other.entity_ids
+                    ),
+                    None,
+                )
+                if heir is None:
+                    continue
+                _LOGGER.debug(
+                    "Another announcement still uses %s and will resume "
+                    "its media", eid,
+                )
+                getattr(heir, name).setdefault(eid, media.pop(eid))
+
     async def _resume_paused_media(self) -> None:
+        if not self._pauses_sent:
+            # Cancelled before anything was paused. The recorded targets
+            # are still playing, and replaying one restarts its stream.
+            self._paused_media.clear()
+            self._stopped_media.clear()
+        for inherited, own in (
+            (self._inherited_paused, self._paused_media),
+            (self._inherited_stopped, self._stopped_media),
+        ):
+            for eid, snapshot in inherited.items():
+                if eid not in self._paused_media and eid not in self._stopped_media:
+                    own[eid] = snapshot
+            inherited.clear()
+        self._hand_over()
+
         async def _resume_one(eid: str, snapshot: Dict[str, Any]) -> None:
             # Music Assistant ignores queue commands while its
             # announcement is still in progress. Wait for the
@@ -1544,13 +1835,21 @@ class _VolumeRestorer:
                         eid,
                     )
                     await _replay_one(eid, snapshot)
-                else:
-                    _LOGGER.info(
-                        "_resume_paused_media: announcement replaced "
-                        "the stream on %s and %r cannot be replayed, "
-                        "leaving it stopped",
-                        eid, paused_id,
-                    )
+                    return
+                if not self.clip_delivered:
+                    # The player never got the clip, so a paused session
+                    # such as Spotify on Cast is still there.
+                    _, attrs = await get_media_player_state(self.hass, eid)
+                    current_id = (attrs or {}).get("media_content_id") or ""
+                    if _TTS_PROXY_MARKER not in current_id:
+                        await _play_again(eid)
+                        return
+                _LOGGER.info(
+                    "_resume_paused_media: announcement replaced "
+                    "the stream on %s and %r cannot be replayed, "
+                    "leaving it stopped",
+                    eid, paused_id,
+                )
                 return
             # Announce-capable player: its announce layer restored the
             # original item, so ``media_play`` resumes the music. Keep
@@ -1567,24 +1866,34 @@ class _VolumeRestorer:
                     )
                     await _replay_one(eid, snapshot)
                 return
-            await self._service(SERVICE_MEDIA_PLAY, eid
-            )
+            await _play_again(eid)
+
+        async def _play_again(eid: str) -> None:
+            _RESUMING.add(eid)
+            try:
+                await self._service(SERVICE_MEDIA_PLAY, eid)
+            finally:
+                _RESUMING.discard(eid)
 
         async def _replay_one(eid: str, snapshot: Dict[str, Any]) -> None:
             # Cast targets we ``media_stop``-ed need a fresh
             # ``play_media`` to pick up the URL again -
             # SERVICE_MEDIA_PLAY on a stopped receiver is a no-op since
             # there's no current item.
-            await self.hass.services.async_call(
-                "media_player", "play_media",
-                {
-                    "entity_id": eid,
-                    "media_content_id": snapshot["media_content_id"],
-                    "media_content_type": snapshot["media_content_type"],
-                },
-                blocking=True,
-                context=self._context,
-            )
+            _RESUMING.add(eid)
+            try:
+                await self.hass.services.async_call(
+                    "media_player", "play_media",
+                    {
+                        "entity_id": eid,
+                        "media_content_id": snapshot["media_content_id"],
+                        "media_content_type": snapshot["media_content_type"],
+                    },
+                    blocking=True,
+                    context=self._context,
+                )
+            finally:
+                _RESUMING.discard(eid)
             # ``play_media`` restarts the item from the beginning. Seek
             # back to where the user was, so a stopped 40-minute
             # podcast doesn't silently rewind to zero. Skipped when the
@@ -1821,11 +2130,15 @@ async def announce(
     # Wait for any announcement already running on these speakers to
     # finish, so this one starts from the speaker's real volume rather
     # than from a level the previous announcement had lowered.
-    gated_players = await _acquire_speaker_gate(available_players)
+    gated_players = await _acquire_speaker_gate(
+        available_players, _gate_timeout_s(duration_wait_s)
+    )
 
     # Claim the targets for the duration of this announcement, so a
     # concurrent one is not mistaken for an unwanted auto-resume.
     _mark_announcing(available_players)
+    if restorer is not None:
+        _ACTIVE_RESTORERS.append(restorer)
 
     # Everything from here on runs guarded. ``prepare()`` lowers volumes
     # and pauses media, and every one of those changes has to be undone
@@ -1854,6 +2167,8 @@ async def announce(
         # The speaker gate above normally prevents that overlap; it can
         # still happen when the gate timed out and let this call through.
         _clear_announcing(available_players)
+        if restorer is not None:
+            _ACTIVE_RESTORERS.remove(restorer)
 
     # Subscribe to the speakers' state bus BEFORE the speak call. On
     # synchronous platforms (Sonos / MA) the speak service only returns
@@ -2029,6 +2344,8 @@ async def announce(
                 # for it has been asked for, and the gap between the two
                 # is where the paused music finishes fading out. See
                 # ``apply_deferred_volume``.
+                if restorer is not None:
+                    restorer.clip_delivered = True
                 managed_task = asyncio.create_task(
                     play_route(hass, managed_route, media_id, context),
                     name="openai_tts announce",
@@ -2069,6 +2386,17 @@ async def announce(
                 if managed_task is not None:
                     await managed_task
             finally:
+                if (
+                    restorer is not None
+                    and managed_task is not None
+                    and managed_task.done()
+                    and not managed_task.cancelled()
+                    and managed_task.exception() is not None
+                    and len(manual_players) == 1
+                ):
+                    # The only player refused the clip. With several, one
+                    # of the others may have taken it.
+                    restorer.clip_delivered = False
                 # A failure here must not leave the managed call
                 # running unattended.
                 if managed_task is not None and not managed_task.done():

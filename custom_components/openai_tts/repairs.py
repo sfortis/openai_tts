@@ -148,6 +148,29 @@ def clear_repairs_for_entry(
             clear_repair(hass, token, subentry_id)
 
 
+def clear_orphaned_voice_repairs(hass: HomeAssistant) -> None:
+    """Remove voice repairs whose profile no longer exists.
+
+    A deleted profile is gone from its entry by the time the update
+    listener runs, so ``clear_repairs_for_entry`` does not see it. These
+    issues are persistent and would otherwise stay in the panel.
+    """
+    known = {
+        _issue_id(ISSUE_VOICE_DELETED, subentry_id)
+        for entry in hass.config_entries.async_entries(DOMAIN)
+        for subentry_id in (getattr(entry, "subentries", None) or {})
+    }
+    orphans = [
+        issue_id
+        for domain, issue_id in ir.async_get(hass).issues
+        if domain == DOMAIN
+        and issue_id.startswith(f"{ISSUE_VOICE_DELETED}_")
+        and issue_id not in known
+    ]
+    for issue_id in orphans:
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
+
+
 # --- Specialised wrappers --------------------------------------------------
 
 def create_voice_deleted_issue(

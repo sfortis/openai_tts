@@ -40,6 +40,7 @@ from .api_health import OpenAITTSHealthTracker, health_tracker_for
 from .audio_filters import DEFAULT_GAIN_DB, build_audio_filter, clamp_gain_db
 from .cache import MessageDurationCache
 from .chimes import USER_CHIME_DIR, chime_path
+from .clip_length import estimate_duration_ms
 from .const import (
     CONF_API_KEY,
     CONF_AUDIO_FORMAT,
@@ -72,6 +73,7 @@ from .const import (
     PROVIDER_PRESETS,
     SUPPORTED_LANGUAGES_WITH_REGIONS,
     UNIQUE_ID,
+    effective_provider,
     is_openai_endpoint,
     preset_for,
     voice_may_be_omitted,
@@ -123,6 +125,9 @@ STORAGE_KEY = "openai_tts_state"
 # easy to tune from one place.
 MIN_STREAMING_TEXT_LENGTH = 1
 
+# How much longer than the engine the entity waits for a blocking request.
+_BLOCKING_WAIT_MARGIN_S = 5
+
 
 def _create_engine(
     hass: HomeAssistant,
@@ -141,10 +146,8 @@ def _create_engine(
     """
     api_key = config_entry.data.get(CONF_API_KEY)
     url = config_entry.data.get(CONF_URL) or ""
-    preset = preset_for(config_entry.data.get(CONF_PROVIDER))
-    if preset.get("engine") == ENGINE_REALTIME or url.lower().startswith(
-        ("ws://", "wss://")
-    ):
+    preset = preset_for(effective_provider(config_entry.data))
+    if preset.get("engine") == ENGINE_REALTIME:
         return OpenAIRealtimeEngine(api_key, voice, model, speed, url, hass=hass)
     return OpenAITTSEngine(
         api_key, voice, model, speed, url,
@@ -777,14 +780,14 @@ class OpenAITTSEntity(TextToSpeechEntity, RestoreEntity):
         return PROVIDER_PRESETS[key]["title_name"]
 
     def _provider_key(self) -> str | None:
-        """The provider preset recorded on the parent entry, if any.
+        """The provider preset that applies to the parent entry, if any.
 
         Entries created before the presets existed have none, and
         ``preset_for(None)`` answers OpenAI, so callers that must not
         treat those entries as OpenAI check for ``None`` themselves.
         """
         parent = self._parent_entry or self._config
-        return parent.data.get(CONF_PROVIDER) if parent is not None else None
+        return effective_provider(parent.data) if parent is not None else None
 
     # --- TTS generation ----------------------------------------------------
 
@@ -807,6 +810,27 @@ class OpenAITTSEntity(TextToSpeechEntity, RestoreEntity):
             )
         )
         return int(duration_seconds * 1000)
+
+    async def _measured_or_estimated_ms(
+        self, text: str, audio: bytes, resolved: dict[str, Any] | None
+    ) -> int:
+        """Return the clip length to record, which is never zero.
+
+        Zero is ``DURATION_FAILED_SENTINEL``. Recording it for a clip
+        that could not be measured told ``openai_tts.say`` that nothing
+        was generated, so it reported an error and restored the volume
+        while the announcement was playing.
+        """
+        r = resolved or {}
+        measured = await self._get_audio_duration(audio, r.get("audio_format"))
+        if measured > 0:
+            return measured
+        estimate = estimate_duration_ms(text, r.get("speed"))
+        _LOGGER.warning(
+            "The length of the clip could not be measured, using an estimate "
+            "of %d ms. Check that ffprobe is installed", estimate,
+        )
+        return estimate
 
     @staticmethod
     def _audio_filter(resolved: dict[str, Any]) -> str | None:
@@ -1007,6 +1031,13 @@ class OpenAITTSEntity(TextToSpeechEntity, RestoreEntity):
             ):
                 collected.append(chunk)
                 yield chunk
+            if stats.get("requests") and not any(collected):
+                # The same guard as in ``_stream_with_validation``. One
+                # sentence without audio is let through, because the rest
+                # of the reply is still worth hearing.
+                raise OpenAIInvalidResponseError(
+                    "The TTS server answered without any audio"
+                )
         except OpenAITTSError as err:
             # Only the single request run has a message to key the cache
             # on, and it is set before synthesis starts, so it is already
@@ -1147,7 +1178,13 @@ class OpenAITTSEntity(TextToSpeechEntity, RestoreEntity):
             )
         )
         audio_response = await asyncio.wait_for(
-            audio_task, timeout=self._engine.blocking_timeout_s(text)
+            audio_task,
+            # A little longer than the engine's own limit, so that the
+            # engine reports the timeout as a network error. With equal
+            # limits this wait could end first, and the failure was then
+            # recorded as an unknown error.
+            timeout=self._engine.blocking_timeout_s(text)
+            + _BLOCKING_WAIT_MARGIN_S,
         )
 
         if not audio_response or not audio_response.content:
@@ -1217,8 +1254,8 @@ class OpenAITTSEntity(TextToSpeechEntity, RestoreEntity):
         audio_data: bytes,
         resolved: dict[str, Any] | None = None,
     ) -> int:
-        duration_ms = await self._get_audio_duration(
-            audio_data, (resolved or {}).get("audio_format")
+        duration_ms = await self._measured_or_estimated_ms(
+            message, audio_data, resolved
         )
         self._last_duration_ms = duration_ms
         # Persist measured duration so volume_restore can look it up
@@ -1383,11 +1420,20 @@ class OpenAITTSEntity(TextToSpeechEntity, RestoreEntity):
         issue correctly) and the subentry id (one issue per profile).
         Legacy entries that don't carry a subentry id silently fall
         back to plain logging.
+
+        A voice that came with the call and differs from the profile's
+        own says nothing about the profile, so it raises no repair.
         """
         _LOGGER.error(
             "OpenAI TTS voice %s rejected upstream for %s: %s",
             err.voice, self.entity_id, err,
         )
+        if err.voice and err.voice != self._get_config_value(CONF_VOICE):
+            _LOGGER.debug(
+                "Not raising a repair for %s: the rejected voice was set by "
+                "the call, not by the profile", self.entity_id,
+            )
+            return
 
         parent_entry = self._parent_entry or self._config
         preset = preset_for(self._provider_key())
@@ -1619,6 +1665,14 @@ class OpenAITTSEntity(TextToSpeechEntity, RestoreEntity):
 
                 yield chunk
 
+            if not all_chunks:
+                # HTTP 200 with an empty body. Ending normally here made
+                # Home Assistant cache the silence and replay it for the
+                # same text from then on (issue #64).
+                raise OpenAIInvalidResponseError(
+                    "The TTS server answered without any audio"
+                )
+
         except OpenAITTSError as err:
             # Mark the cache BEFORE delegating to _handle_engine_error.
             # The sentinel is what tells volume_restore that no audio is
@@ -1646,9 +1700,7 @@ class OpenAITTSEntity(TextToSpeechEntity, RestoreEntity):
         consumer the bytes that play are the filtered ones, and those
         are what the duration has to describe.
         """
-        duration_ms = await self._get_audio_duration(
-            audio, (resolved or {}).get("audio_format")
-        )
+        duration_ms = await self._measured_or_estimated_ms(text, audio, resolved)
         self._last_duration_ms = duration_ms
         r = resolved or {}
         self._duration_cache.store_duration(

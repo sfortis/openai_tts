@@ -43,6 +43,7 @@ from .repairs import (
     ISSUE_MODEL_RETIREMENT,
     ISSUE_VOICE_DELETED,
     async_track_model_retirement,
+    clear_orphaned_voice_repairs,
     clear_repairs_for_entry,
 )
 from .services import async_setup_services
@@ -204,7 +205,9 @@ async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) ->
 
             # Create parent entry data (only API config)
             parent_data = {
-                CONF_API_KEY: config_entry.data[CONF_API_KEY],
+                # Versions 3.2 and 3.3 allowed an entry without a key,
+                # for servers that do not ask for one.
+                CONF_API_KEY: config_entry.data.get(CONF_API_KEY) or "",
                 CONF_URL: config_entry.data.get(CONF_URL, DEFAULT_URL),
                 UNIQUE_ID: config_entry.data.get(UNIQUE_ID, str(uuid.uuid4())),
             }
@@ -433,6 +436,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         # by an earlier failed TTS call - the next call recreates them
         # if the new configuration is still broken.
         clear_repairs_for_entry(hass, entry)
+        clear_orphaned_voice_repairs(hass)
 
         _LOGGER.info("Config entry updated for OpenAI TTS entry %s, reloading", entry.entry_id)
         await hass.config_entries.async_reload(entry.entry_id)

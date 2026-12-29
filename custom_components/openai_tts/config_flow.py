@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Mapping
 from typing import Any
 from urllib.parse import urlparse
 
@@ -64,6 +65,7 @@ from .const import (
     DEFAULT_STREAM_AUDIO,
     DEFAULT_URL,
     DOMAIN,
+    ENGINE_REALTIME,
     MODELS,
     PLAYBACK_FORMAT_LABELS,
     PLAYBACK_SAME,
@@ -76,12 +78,14 @@ from .const import (
     SPEED_MIN,
     UNIQUE_ID,
     audio_format_options_for,
+    effective_provider,
     is_openai_endpoint,
     model_supports_instructions,
     preset_for,
     voice_options,
     voices_for_model,
 )
+from .endpoint_rules import is_websocket_url, provider_after_move
 from .entry_titles import account_name_from_title, entry_title
 from .exceptions import OpenAIAuthError, OpenAITTSError
 from .pcm_wav import default_playback_format_for
@@ -94,6 +98,45 @@ from .voice_listing import (
 )
 
 SUBENTRY_TYPE_PROFILE = "profile"
+
+
+def _with_typed_values(
+    flow: Any, schema: vol.Schema, user_input: dict[str, Any] | None
+) -> vol.Schema:
+    """Fill the form with what the user typed before an error.
+
+    A form that comes back with an error otherwise shows the stored
+    values again, and everything the user changed is lost. A text field
+    the user emptied is not submitted at all, so it is set to empty here
+    instead of returning to its stored value.
+    """
+    if not user_input:
+        return schema
+    values = dict(user_input)
+    for key in schema.schema:
+        description = getattr(key, "description", None)
+        if (
+            isinstance(description, dict)
+            and "suggested_value" in description
+            and key.schema not in values
+        ):
+            values[key.schema] = ""
+    return flow.add_suggested_values_to_schema(schema, values)
+
+
+def _preset_for_data(data: Mapping[str, Any]) -> dict[str, Any]:
+    """Return the preset that applies to an entry's ``data``.
+
+    An entry without a known provider follows its address: OpenAI for
+    OpenAI's own, Custom for any other.
+    """
+    preset = PROVIDER_PRESETS.get(effective_provider(data) or "")
+    if preset is not None:
+        return preset
+    return PROVIDER_PRESETS[
+        PROVIDER_OPENAI if is_openai_endpoint(data.get(CONF_URL))
+        else PROVIDER_CUSTOM
+    ]
 
 
 def _gain_selector() -> Any:
@@ -307,6 +350,10 @@ class OpenAITTSConfigFlow(ConfigFlow, domain=DOMAIN):
                         description_placeholders={"provider": preset["label"]},
                     )
                 user_input[CONF_URL] = api_url
+                if is_websocket_url(api_url):
+                    # Only the Realtime preset can use such an address.
+                    user_input[CONF_PROVIDER] = effective_provider(user_input)
+                    preset = _preset_for_data(user_input)
 
                 # Check for duplicate API key (only if API key is provided)
                 if api_key:
@@ -501,7 +548,7 @@ class OpenAITTSConfigFlow(ConfigFlow, domain=DOMAIN):
                     await async_ensure_key_not_rejected(
                         self.hass, api_key, api_url,
                         preset_for(
-                            self._reauth_entry.data.get(CONF_PROVIDER)
+                            effective_provider(self._reauth_entry.data)
                         ).get("default_model"),
                     )
 
@@ -570,6 +617,26 @@ class OpenAITTSConfigFlow(ConfigFlow, domain=DOMAIN):
                 api_url = api_url or DEFAULT_URL
                 user_input[CONF_URL] = api_url
 
+                # A preset carries capability rules, not just a label:
+                # which formats a profile may pick, whether the speed
+                # slider appears, whether extra_payload is offered. Those
+                # rules stayed attached after the endpoint was pointed
+                # somewhere else, so an entry moved from Groq to a
+                # self-hosted server kept Groq's wav-only restriction.
+                # ``provider_after_move`` says when the preset no longer
+                # belongs to the address.
+                provider_key = reconfigure_entry.data.get(CONF_PROVIDER)
+                if api_url != reconfigure_entry.data.get(CONF_URL):
+                    provider_key = provider_after_move(
+                        provider_key, PROVIDER_PRESETS, api_url
+                    )
+                provider_key = effective_provider(
+                    {CONF_PROVIDER: provider_key, CONF_URL: api_url}
+                )
+                new_preset = _preset_for_data(
+                    {CONF_PROVIDER: provider_key, CONF_URL: api_url}
+                )
+
                 # Check for duplicate API key (exclude current entry)
                 if api_key:
                     for entry in self._async_current_entries():
@@ -588,9 +655,7 @@ class OpenAITTSConfigFlow(ConfigFlow, domain=DOMAIN):
                 if not errors and api_key:
                     await async_ensure_key_not_rejected(
                         self.hass, api_key, api_url,
-                        preset_for(
-                            reconfigure_entry.data.get(CONF_PROVIDER)
-                        ).get("default_model"),
+                        new_preset.get("default_model"),
                     )
 
                 if not errors:
@@ -602,44 +667,14 @@ class OpenAITTSConfigFlow(ConfigFlow, domain=DOMAIN):
                     await self.async_set_unique_id(reconfigure_entry.unique_id)
                     self._abort_if_unique_id_mismatch()
 
+                    if provider_key != reconfigure_entry.data.get(CONF_PROVIDER):
+                        _LOGGER.info(
+                            "The entry follows its new address and now uses "
+                            "the %s preset", new_preset["label"],
+                        )
+                        user_input[CONF_PROVIDER] = provider_key
                     # The title follows the entry's preset, see
                     # entry_titles.py.
-                    provider_key = reconfigure_entry.data.get(CONF_PROVIDER)
-                    stored_preset = (
-                        PROVIDER_PRESETS.get(provider_key) if provider_key
-                        else None
-                    )
-                    # A preset carries capability rules, not just a
-                    # label: which formats a profile may pick, whether
-                    # the speed slider appears, whether extra_payload is
-                    # offered. Those rules stayed attached after the
-                    # endpoint was pointed somewhere else, so an entry
-                    # moved from Groq to a self-hosted server kept
-                    # Groq's wav-only restriction. Drop the stored
-                    # provider when the URL no longer belongs to it and
-                    # let the preset be inferred from the new endpoint.
-                    url_changed = api_url != reconfigure_entry.data.get(CONF_URL)
-                    if (
-                        url_changed
-                        and stored_preset is not None
-                        and stored_preset.get("url")
-                        and api_url != stored_preset["url"]
-                    ):
-                        _LOGGER.info(
-                            "Endpoint moved off the %s preset; the entry "
-                            "will follow the new URL instead",
-                            stored_preset["label"],
-                        )
-                        user_input[CONF_PROVIDER] = None
-                        stored_preset = None
-                    # Without a stored preset, pick the one the entry
-                    # will resolve to from now on, as _parent_preset
-                    # does, so that a moved endpoint is not titled
-                    # "OpenAI".
-                    preset = stored_preset or PROVIDER_PRESETS[
-                        PROVIDER_OPENAI if is_openai_endpoint(api_url)
-                        else PROVIDER_CUSTOM
-                    ]
                     # The entry's update listener reloads it. Home
                     # Assistant warns that async_update_reload_and_abort
                     # on an entry with a listener stops working in
@@ -647,7 +682,7 @@ class OpenAITTSConfigFlow(ConfigFlow, domain=DOMAIN):
                     return self.async_update_and_abort(
                         reconfigure_entry,
                         data_updates=user_input,
-                        title=entry_title(preset, user_input.get("name"), hostname),
+                        title=entry_title(new_preset, user_input.get("name"), hostname),
                     )
 
             except OpenAIAuthError:
@@ -680,15 +715,7 @@ class OpenAITTSConfigFlow(ConfigFlow, domain=DOMAIN):
             vol.Optional(CONF_API_KEY, description={"suggested_value": current_data.get(CONF_API_KEY, "")}): str,
             vol.Optional(CONF_URL, description={"suggested_value": current_data.get(CONF_URL, DEFAULT_URL)}): str,
         }
-        # The preset the entry resolves to now, as the submit above
-        # works it out: the stored one, or the one its URL implies.
-        current_preset = PROVIDER_PRESETS.get(
-            current_data.get(CONF_PROVIDER) or ""
-        ) or PROVIDER_PRESETS[
-            PROVIDER_OPENAI
-            if is_openai_endpoint(current_data.get(CONF_URL))
-            else PROVIDER_CUSTOM
-        ]
+        current_preset = _preset_for_data(current_data)
         if current_preset.get("supports_request_timeout"):
             fields[
                 vol.Optional(
@@ -702,7 +729,7 @@ class OpenAITTSConfigFlow(ConfigFlow, domain=DOMAIN):
         
         return self.async_show_form(
             step_id="reconfigure",
-            data_schema=schema,
+            data_schema=_with_typed_values(self, schema, user_input),
             errors=errors,
         )
 
@@ -733,16 +760,7 @@ class OpenAITTSProfileSubentryFlow(ConfigSubentryFlow):
         if parent_entry is None:
             return PROVIDER_PRESETS[PROVIDER_OPENAI]
 
-        provider_key = parent_entry.data.get(CONF_PROVIDER)
-        if provider_key:
-            preset = PROVIDER_PRESETS.get(provider_key)
-            if preset is not None:
-                return preset
-
-        # No stored provider (or an unknown one): fall back on the URL.
-        if is_openai_endpoint(parent_entry.data.get(CONF_URL)):
-            return PROVIDER_PRESETS[PROVIDER_OPENAI]
-        return PROVIDER_PRESETS[PROVIDER_CUSTOM]
+        return _preset_for_data(parent_entry.data)
 
     async def _fetch_remote_voices(self) -> list[dict[str, str]] | None:
         """Pull the live voice catalogue from the provider's REST API.
@@ -873,7 +891,7 @@ class OpenAITTSProfileSubentryFlow(ConfigSubentryFlow):
 
         return self.async_show_form(
             step_id="user",
-            data_schema=step1_schema,
+            data_schema=_with_typed_values(self, step1_schema, user_input),
             errors=errors,
         )
 
@@ -932,8 +950,13 @@ class OpenAITTSProfileSubentryFlow(ConfigSubentryFlow):
         chime_opts = await async_get_chime_options(self.hass)
         parent_entry = self._get_entry()
         endpoint_url = parent_entry.data.get(CONF_URL) if parent_entry else None
-        is_openai = is_openai_endpoint(endpoint_url)
         preset = self._parent_preset()
+        # A Realtime entry behind a proxy has another address and the
+        # same voices.
+        is_openai = (
+            is_openai_endpoint(endpoint_url)
+            or preset.get("engine") == ENGINE_REALTIME
+        )
         preset_voices = preset.get("voice_catalog")
         # Try a live fetch when the preset advertises ``supports_voice_listing``
         # (Mistral). Falls through to the free-text branch when the
@@ -1092,7 +1115,7 @@ class OpenAITTSProfileSubentryFlow(ConfigSubentryFlow):
 
         return self.async_show_form(
             step_id="voice_audio",
-            data_schema=step2_schema,
+            data_schema=_with_typed_values(self, step2_schema, user_input),
             errors=errors,
             description_placeholders={"model": self._step1_model},
         )
@@ -1134,6 +1157,15 @@ class OpenAITTSProfileSubentryFlow(ConfigSubentryFlow):
                 errors["base"] = "unknown_error"
 
         existing_model = existing_data.get(CONF_MODEL, "tts-1")
+        preset = self._parent_preset()
+        if (
+            preset.get("engine") == ENGINE_REALTIME
+            and existing_model not in preset["model_catalog"]
+            and not existing_model.startswith("gpt-realtime")
+        ):
+            # A profile whose entry was moved from the speech endpoint to
+            # the Realtime API. Its speech model cannot work there.
+            existing_model = preset["default_model"]
         # The saved model is kept selectable so an entry that was
         # created before the preset's catalogue existed (or whose model
         # was renamed or withdrawn upstream) still loads cleanly.
@@ -1228,8 +1260,13 @@ class OpenAITTSProfileSubentryFlow(ConfigSubentryFlow):
         chime_opts = await async_get_chime_options(self.hass)
         parent_entry = self._get_entry()
         endpoint_url = parent_entry.data.get(CONF_URL) if parent_entry else None
-        is_openai = is_openai_endpoint(endpoint_url)
         preset = self._parent_preset()
+        # A Realtime entry behind a proxy has another address and the
+        # same voices.
+        is_openai = (
+            is_openai_endpoint(endpoint_url)
+            or preset.get("engine") == ENGINE_REALTIME
+        )
         preset_voices = preset.get("voice_catalog")
         remote_voices: list[dict[str, str]] | None = None
         if not is_openai and not preset_voices:
@@ -1405,6 +1442,17 @@ class OpenAITTSProfileSubentryFlow(ConfigSubentryFlow):
         # the user can pick a valid one.
         format_options = list(audio_format_options_for(preset))
         existing_format = existing_data.get(CONF_AUDIO_FORMAT, DEFAULT_AUDIO_FORMAT)
+        # A profile saved before the setting existed has none, and plays
+        # unconverted, so that is what the form shows for it.
+        existing_playback = existing_data.get(CONF_PLAYBACK_FORMAT) or PLAYBACK_SAME
+        if (
+            preset.get("engine") == ENGINE_REALTIME
+            and existing_format != preset["default_format"]
+        ):
+            # The same case as the model in step 1: the Realtime API has
+            # no other format, so a saved mp3 is not worth offering.
+            existing_format = preset["default_format"]
+            existing_playback = default_playback_format_for(preset)
         if not any(opt["value"] == existing_format for opt in format_options):
             format_options.append({
                 "value": existing_format,
@@ -1422,9 +1470,6 @@ class OpenAITTSProfileSubentryFlow(ConfigSubentryFlow):
                 "sort": False,
             }
         })
-        # A profile saved before the setting existed has none, and plays
-        # unconverted, so that is what the form shows for it.
-        existing_playback = existing_data.get(CONF_PLAYBACK_FORMAT) or PLAYBACK_SAME
         step2_fields[
             vol.Optional(CONF_PLAYBACK_FORMAT, default=existing_playback)
         ] = _playback_selector(existing_playback)
@@ -1453,7 +1498,7 @@ class OpenAITTSProfileSubentryFlow(ConfigSubentryFlow):
 
         return self.async_show_form(
             step_id="reconfigure_voice",
-            data_schema=step2_schema,
+            data_schema=_with_typed_values(self, step2_schema, user_input),
             errors=errors,
             description_placeholders={"model": self._step1_model},
         )

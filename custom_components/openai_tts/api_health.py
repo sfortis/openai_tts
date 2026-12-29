@@ -91,6 +91,7 @@ ERROR_NAME_TO_STATUS = {
     "OpenAIRateLimitError": API_STATUS_RATE_LIMITED,
     "OpenAIServerError": API_STATUS_SERVER_ERROR,
     "OpenAINetworkError": API_STATUS_NETWORK_ERROR,
+    "OpenAIRequestTimeoutError": API_STATUS_NETWORK_ERROR,
 }
 
 

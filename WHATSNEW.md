@@ -1,11 +1,15 @@
-## v3.13b1
+## v3.13b2
 
-- Add a playback format setting to every TTS agent, which lets Home Assistant convert the audio to MP3 for players that cannot play the provider's format, such as Assist in Safari and the iOS app
-- Start new OpenAI Realtime and Groq TTS agents on MP3 playback
-- Add a request timeout setting to Kokoro, Chatterbox and Custom entries, for servers that load their model on the first request after being idle
-- Wait for the retry of a failed request instead of giving up while it runs
-- Stop sending the same request again to a server that did not answer in time
-- Keep the announcement volume set until a slow server has answered, instead of restoring it after a minute
-- Stop cutting off a long streamed clip after 60 seconds
-- Add an option to split replies that are already complete into sentences, so a slow server starts speaking sooner
-- Add a Lokutor preset
+- Tell the OpenAI Realtime model more strictly to read the text as it is, without an introduction, a closing sentence or a translation
+- Do not ask the OpenAI Realtime API again after a timeout, because both requests would be billed
+- Leave music alone that starts right after an announcement on a Sonos or Music Assistant speaker that was idle
+- Resume the music on speakers such as Chromecast with Spotify when an announcement fails before it plays
+- Restore the real volume when two long announcements overlap on one speaker
+- Restore the volume of a speaker that was unavailable at the end of an announcement as soon as it is back
+- Report an error when a server answers without audio, instead of caching the silence
+- Keep announcements working when the length of the audio cannot be measured
+- Keep the Kokoro or Chatterbox preset when the address of the server changes
+- Offer the Realtime models and PCM on every entry whose address starts with wss://
+- Keep what was typed when a settings form reports an error
+- Do not report a deleted voice when only the voice of a single call was wrong, and remove the report together with its agent
+- Migrate old entries that have no API key

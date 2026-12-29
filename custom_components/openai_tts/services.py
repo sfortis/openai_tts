@@ -48,13 +48,13 @@ from .const import (
     CONF_EXTRA_PAYLOAD,
     CONF_MODEL,
     CONF_NORMALIZE_AUDIO,
-    CONF_PROVIDER,
     CONF_SPLIT_COMPLETE,
     CONF_URL,
     CONF_VOICE,
     DEFAULT_URL,
     DOMAIN,
     OPTION_WHOLE_CLIP,
+    effective_provider,
     is_openai_endpoint,
     migrating_flag,
     preset_for,
@@ -326,7 +326,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
             hass.config_entries.async_get_entry(parent_entry_id)
             if parent_entry_id else None
         )
-        provider_key = parent_entry.data.get(CONF_PROVIDER) if parent_entry else None
+        provider_key = effective_provider(parent_entry.data) if parent_entry else None
         if provider_key:
             preset = preset_for(provider_key)
             max_len = preset.get("max_text_length")
@@ -471,7 +471,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
             try:
                 await async_validate_api_key(
                     hass, api_key, url,
-                    preset_for(entry.data.get(CONF_PROVIDER)).get("default_model"),
+                    preset_for(effective_provider(entry.data)).get("default_model"),
                 )
             except OpenAIAuthError as err:
                 _LOGGER.error(

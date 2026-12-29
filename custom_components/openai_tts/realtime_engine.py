@@ -31,6 +31,7 @@ from .exceptions import (
     OpenAINetworkError,
     OpenAIQuotaExceededError,
     OpenAIRateLimitError,
+    OpenAIRequestTimeoutError,
     OpenAIServerError,
     OpenAITTSError,
 )
@@ -77,10 +78,11 @@ RECEIVE_TIMEOUT_SECONDS = 30
 
 # The blocking path has to receive the whole reply before it returns.
 # Measured on 2026-11-11, 964 characters took 8.5 seconds, handshake
-# included. This allows a base for the handshake and a slow start, plus
-# one second for every 100 characters, about three times the measured
-# rate: 71 seconds for the longest text the preset accepts.
-_BLOCKING_BASE_SECONDS = 30
+# included. This allows the full handshake and first audio limits, so that
+# they end the request with their own message, plus one second for every
+# 100 characters, about three times the measured rate: 86 seconds for the
+# longest text the preset accepts.
+_BLOCKING_BASE_SECONDS = CONNECT_TIMEOUT_SECONDS + FIRST_AUDIO_TIMEOUT_SECONDS
 _BLOCKING_CHARS_PER_SECOND = 100
 
 # How much of the text and the transcript a mismatch warning shows.
@@ -159,7 +161,7 @@ class OpenAIRealtimeEngine:
             audio = future.result(timeout=self.blocking_timeout_s(text))
         except concurrent.futures.TimeoutError as err:
             future.cancel()
-            raise OpenAINetworkError("Realtime request timed out") from err
+            raise OpenAIRequestTimeoutError("Realtime request timed out") from err
         return AudioResponse(audio)
 
     async def _async_collect(
@@ -198,7 +200,9 @@ class OpenAIRealtimeEngine:
         """Yield the pcm of ``text`` as the server sends it.
 
         A failure before the first audio is retried once when it is
-        transient, the same rule the speech engine applies. Nothing is
+        transient, the same rule the speech engine applies. A server that
+        took the request and did not answer in time is not asked again,
+        because both requests would be billed. Nothing is
         yielded until ``INITIAL_BUFFER_BYTES`` have arrived, so the
         entity's first chunk check sees real audio.
         """
@@ -236,7 +240,12 @@ class OpenAIRealtimeEngine:
                         yield chunk
                 return
             except OpenAITTSError as err:
-                if yielded or not _is_retryable(err) or attempt >= MAX_RETRIES:
+                if (
+                    yielded
+                    or isinstance(err, OpenAIRequestTimeoutError)
+                    or not _is_retryable(err)
+                    or attempt >= MAX_RETRIES
+                ):
                     raise
                 _LOGGER.warning(
                     "Realtime request failed on attempt %d/%d (retryable): %s",
@@ -298,11 +307,15 @@ class OpenAIRealtimeEngine:
             if total == 0:
                 timeout = min(timeout, first_audio_deadline - loop.time())
                 if timeout <= 0:
-                    raise OpenAINetworkError("The Realtime reply did not start in time")
+                    raise OpenAIRequestTimeoutError(
+                        "The Realtime reply did not start in time"
+                    )
             try:
                 message = await ws.receive(timeout=timeout)
             except TimeoutError as err:
-                raise OpenAINetworkError("The Realtime server stopped answering") from err
+                raise OpenAIRequestTimeoutError(
+                    "The Realtime server stopped answering"
+                ) from err
             if message.type != aiohttp.WSMsgType.TEXT:
                 raise OpenAINetworkError(
                     f"The Realtime session closed before the reply ended ({message.type.name})"

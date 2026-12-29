@@ -59,6 +59,14 @@ class OpenAINetworkError(OpenAITTSError):
     """
 
 
+class OpenAIRequestTimeoutError(OpenAINetworkError):
+    """The server took the request and did not answer in time.
+
+    Never retried. The server may still be working on the first request,
+    so a second one can be billed as well (#85).
+    """
+
+
 class OpenAIVoiceDeletedError(OpenAITTSError):
     """The configured voice no longer exists on the provider.
 
