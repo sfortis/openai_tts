@@ -100,6 +100,7 @@
             "playback_format": "\"Same as the audio format\" plays what the provider sends. MP3 makes Home Assistant convert the audio for the player. Assist in Safari and in the iOS app needs MP3 when the audio format is not MP3. Voice assistant devices choose their own format.",
             "send_voice": "On by default. Turn it off for a backend that rejects the voice field, such as audio.cpp serving Chatterbox or VoxCPM2.",
             "stream_audio": "Plays the audio as it arrives instead of waiting for the whole clip. Turn it off for a backend that answers a streamed read with audio that will not decode, while the same request read in one go is fine.",
+            "normalize_audio": "Evens out the loudness of the generated speech. Light keeps the voice more natural. Full is the loudest and the most compressed, which helps on small speakers.",
             "gain_db": "Raises or lowers the volume of the generated speech, in decibels. It works with or without audio normalization, and a limiter stops a boost from clipping. 0 leaves the audio unchanged.",
             "chime_sound": "Your own mp3 files in /config/openai_tts/chime are listed here too, marked as your own. That folder is kept when the integration is updated."
           }
@@ -137,6 +138,7 @@
             "playback_format": "\"Same as the audio format\" plays what the provider sends. MP3 makes Home Assistant convert the audio for the player. Assist in Safari and in the iOS app needs MP3 when the audio format is not MP3. Voice assistant devices choose their own format.",
             "send_voice": "On by default. Turn it off for a backend that rejects the voice field, such as audio.cpp serving Chatterbox or VoxCPM2.",
             "stream_audio": "Plays the audio as it arrives instead of waiting for the whole clip. Turn it off for a backend that answers a streamed read with audio that will not decode, while the same request read in one go is fine.",
+            "normalize_audio": "Evens out the loudness of the generated speech. Light keeps the voice more natural. Full is the loudest and the most compressed, which helps on small speakers.",
             "gain_db": "Raises or lowers the volume of the generated speech, in decibels. It works with or without audio normalization, and a limiter stops a boost from clipping. 0 leaves the audio unchanged.",
             "chime_sound": "Your own mp3 files in /config/openai_tts/chime are listed here too, marked as your own. That folder is kept when the integration is updated."
           }
@@ -173,7 +175,7 @@
           "voice": "Voice",
           "enable_instructions": "Enable custom instructions",
           "instructions": "Instructions (leave empty to disable)",
-          "normalize_audio": "Enable loudness for generated audio (uses more CPU)",
+          "normalize_audio": "Loudness normalization (uses more CPU)",
           "volume_restore": "Restore speaker volumes after TTS playback",
           "announce_mode": "Announcement mode (speakers duck or pause instead of replacing what is playing)",
           "pause_playback": "Always pause current media before speaking"
@@ -254,7 +256,7 @@
         },
         "normalize_audio": {
           "name": "Normalise audio",
-          "description": "Applies loudness normalisation, which is on by default. Falls back to the profile setting when omitted. Works with streaming."
+          "description": "How strongly the loudness is evened out: off, light or full. The older values true (full) and false (off) still work. Falls back to the profile setting when omitted. Works with streaming."
         },
         "volume": {
           "name": "Volume",
@@ -305,6 +307,13 @@
         "sage": "Sage (thoughtful)",
         "shimmer": "Shimmer (gentle)",
         "verse": "Verse (versatile), gpt-4o-mini-tts only"
+      }
+    },
+    "normalize_level": {
+      "options": {
+        "off": "Off",
+        "light": "Light (more natural)",
+        "full": "Full (loudest, most compressed)"
       }
     }
   }

@@ -41,6 +41,7 @@ from homeassistant.helpers.target import (
 )
 
 from .api_validation import async_validate_api_key
+from .audio_filters import NORMALIZE_LEVELS, normalize_setting
 from .const import (
     CONF_API_KEY,
     CONF_CHIME_ENABLE,
@@ -111,7 +112,11 @@ SAY_SCHEMA = vol.Schema(
         # profile-level chime / normalize settings.
         vol.Optional("chime"): cv.boolean,
         vol.Optional("chime_sound"): cv.string,
-        vol.Optional("normalize_audio"): cv.boolean,
+        # A level, or the boolean that calls written before 3.13b4 send.
+        vol.Optional("normalize_audio"): vol.All(
+            vol.Any(vol.All(vol.Lower, vol.In(NORMALIZE_LEVELS)), cv.boolean),
+            normalize_setting,
+        ),
         vol.Optional("volume"): vol.All(vol.Coerce(float), vol.Range(min=0.0, max=1.0)),
         # ``announce`` is the modern flag (default True) that lets each
         # speaker decide via ``MEDIA_ANNOUNCE`` capability detection.

@@ -16,9 +16,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "custom_components"
 from audio_filters import (
     GAIN_DB_MAX,
     GAIN_DB_MIN,
+    LIGHT_LOUDNESS_FILTER,
     LOUDNESS_FILTER,
+    NORMALIZE_LEVELS,
     build_audio_filter,
     clamp_gain_db,
+    normalize_level,
+    normalize_setting,
 )
 
 
@@ -72,3 +76,44 @@ def test_clamp_gain_db(value, expected):
 
 def test_out_of_range_gain_is_clamped_in_the_chain():
     assert build_audio_filter(False, 40).startswith(f"volume={GAIN_DB_MAX:g}dB,")
+
+
+def test_the_levels_select_their_own_filter():
+    assert build_audio_filter("off") is None
+    assert build_audio_filter("light") == LIGHT_LOUDNESS_FILTER
+    assert build_audio_filter("full") == LOUDNESS_FILTER
+
+
+def test_the_light_level_has_no_compressor():
+    assert "acompressor" not in LIGHT_LOUDNESS_FILTER
+
+
+def test_the_gain_follows_the_light_level():
+    assert build_audio_filter("light", 6.0).startswith(
+        LIGHT_LOUDNESS_FILTER + ",volume=6dB,"
+    )
+
+
+def test_a_stored_switch_keeps_its_meaning():
+    assert normalize_level(True) == "full"
+    assert normalize_level(False) == "off"
+    assert normalize_level(None) == "off"
+
+
+def test_full_and_off_keep_the_stored_boolean():
+    """A new spelling would change every cache key and bill again."""
+    assert normalize_setting("full") is True
+    assert normalize_setting("off") is False
+    assert normalize_setting(True) is True
+    assert normalize_setting(False) is False
+    assert normalize_setting("light") == "light"
+
+
+def test_every_level_survives_storing():
+    for level in NORMALIZE_LEVELS:
+        assert normalize_level(normalize_setting(level)) == level
+
+
+def test_an_unknown_level_counts_as_the_old_switch():
+    assert normalize_level("loud") == "full"
+    assert normalize_level(" Light ") == "light"

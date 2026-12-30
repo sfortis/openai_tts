@@ -86,10 +86,16 @@ say:
       example: "threetone.mp3"
       selector:
         text:
+    # The options are quoted because YAML reads a bare off as false.
     normalize_audio:
       required: false
       selector:
-        boolean:
+        select:
+          translation_key: normalize_level
+          options:
+            - "off"
+            - "light"
+            - "full"
 
     # Playback Control
     volume:

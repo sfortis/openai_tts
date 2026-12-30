@@ -100,6 +100,7 @@
             "playback_format": "„Same as the audio format“ přehraje to, co pošle poskytovatel. S MP3 Home Assistant převede zvuk pro přehrávač. Assist v Safari a v aplikaci pro iOS potřebuje MP3, když formát zvuku není MP3. Zařízení hlasového asistenta si volí vlastní formát.",
             "send_voice": "Ve výchozím nastavení zapnuto. Vypněte pro backend, který pole hlasu odmítá, například audio.cpp s Chatterbox nebo VoxCPM2.",
             "stream_audio": "Přehrává zvuk, jak přichází, místo čekání na celou nahrávku. Vypněte, pokud backend na streamované čtení odpoví zvukem, který nelze dekódovat, zatímco stejný požadavek přečtený najednou funguje.",
+            "normalize_audio": "Vyrovnává hlasitost generované řeči. Mírná zachová přirozenější hlas. Plná je nejhlasitější a nejvíce komprimovaná, což pomáhá u malých reproduktorů.",
             "gain_db": "Zvýší nebo sníží hlasitost generované řeči v decibelech. Funguje s normalizací zvuku i bez ní a limiter zabrání přebuzení při zesílení. Hodnota 0 zvuk nemění.",
             "chime_sound": "Vaše vlastní soubory mp3 ve složce /config/openai_tts/chime se zde zobrazují také, označené jako vlastní. Tato složka se při aktualizaci integrace zachová."
           }
@@ -137,6 +138,7 @@
             "playback_format": "„Same as the audio format“ přehraje to, co pošle poskytovatel. S MP3 Home Assistant převede zvuk pro přehrávač. Assist v Safari a v aplikaci pro iOS potřebuje MP3, když formát zvuku není MP3. Zařízení hlasového asistenta si volí vlastní formát.",
             "send_voice": "Ve výchozím nastavení zapnuto. Vypněte pro backend, který pole hlasu odmítá, například audio.cpp s Chatterbox nebo VoxCPM2.",
             "stream_audio": "Přehrává zvuk, jak přichází, místo čekání na celou nahrávku. Vypněte, pokud backend na streamované čtení odpoví zvukem, který nelze dekódovat, zatímco stejný požadavek přečtený najednou funguje.",
+            "normalize_audio": "Vyrovnává hlasitost generované řeči. Mírná zachová přirozenější hlas. Plná je nejhlasitější a nejvíce komprimovaná, což pomáhá u malých reproduktorů.",
             "gain_db": "Zvýší nebo sníží hlasitost generované řeči v decibelech. Funguje s normalizací zvuku i bez ní a limiter zabrání přebuzení při zesílení. Hodnota 0 zvuk nemění.",
             "chime_sound": "Vaše vlastní soubory mp3 ve složce /config/openai_tts/chime se zde zobrazují také, označené jako vlastní. Tato složka se při aktualizaci integrace zachová."
           }
@@ -173,7 +175,7 @@
           "voice": "Hlas",
           "enable_instructions": "Povolit vlastní pokyny",
           "instructions": "Pokyny (ponechte prázdné pro deaktivaci)",
-          "normalize_audio": "Povolit zvýšení hlasitosti generovaného audia (vyžaduje více CPU)",
+          "normalize_audio": "Normalizace hlasitosti (vyžaduje více CPU)",
           "volume_restore": "Obnovit hlasitost reproduktorů po přehrávání TTS",
           "announce_mode": "Režim oznámení (reproduktory zeslabí nebo pozastaví přehrávání místo jeho nahrazení)",
           "pause_playback": "Vždy pozastavit aktuální média před řečí"
@@ -228,6 +230,13 @@
         "shimmer": "Shimmer (jemný)",
         "verse": "Verse (všestranný), pouze gpt-4o-mini-tts"
       }
+    },
+    "normalize_level": {
+      "options": {
+        "off": "Vypnuto",
+        "light": "Mírná (přirozenější)",
+        "full": "Plná (nejhlasitější, nejvíce komprimovaná)"
+      }
     }
   },
   "services": {
@@ -273,7 +282,7 @@
         },
         "normalize_audio": {
           "name": "Normalizovat zvuk",
-          "description": "Použije normalizaci hlasitosti, která je ve výchozím nastavení zapnutá. Pokud není uvedeno, použije se nastavení profile. Funguje společně se streamingem."
+          "description": "Jak silně se hlasitost vyrovnává: off, light nebo full. Starší hodnoty true (full) a false (off) nadále fungují. Pokud není uvedeno, použije se nastavení profile. Funguje společně se streamingem."
         },
         "volume": {
           "name": "Hlasitost",

@@ -30,7 +30,10 @@ from .audio_filters import (
     GAIN_DB_MAX,
     GAIN_DB_MIN,
     GAIN_DB_STEP,
+    NORMALIZE_LEVELS,
     clamp_gain_db,
+    normalize_level,
+    normalize_setting,
 )
 from .catalogue_parsers import voice_picker_allows_typing
 from .chimes import USER_CHIME_DIR, chime_options
@@ -137,6 +140,21 @@ def _preset_for_data(data: Mapping[str, Any]) -> dict[str, Any]:
         PROVIDER_OPENAI if is_openai_endpoint(data.get(CONF_URL))
         else PROVIDER_CUSTOM
     ]
+
+
+def _normalize_selector() -> Any:
+    """The loudness normalisation levels shared by all three forms.
+
+    A form shows the level, and ``normalize_setting`` turns the answer
+    into the value that is stored.
+    """
+    return selector({
+        "select": {
+            "options": list(NORMALIZE_LEVELS),
+            "mode": "dropdown",
+            "translation_key": "normalize_level",
+        }
+    })
 
 
 def _gain_selector() -> Any:
@@ -929,6 +947,8 @@ class OpenAITTSProfileSubentryFlow(ConfigSubentryFlow):
                     mapped_key = key_mapping.get(key, key)
                     if key in ("instructions", "extra_payload") and value == "":
                         mapped_input[mapped_key] = None
+                    elif key == "normalize_audio":
+                        mapped_input[mapped_key] = normalize_setting(value)
                     else:
                         mapped_input[mapped_key] = value
 
@@ -1051,7 +1071,7 @@ class OpenAITTSProfileSubentryFlow(ConfigSubentryFlow):
             vol.Optional("chime_sound", default="threetone.mp3"): selector({
                 "select": {"options": chime_opts}
             }),
-            vol.Optional("normalize_audio", default=True): selector({"boolean": {}}),
+            vol.Optional("normalize_audio", default=normalize_level(True)): _normalize_selector(),
             vol.Optional(CONF_GAIN_DB, default=DEFAULT_GAIN_DB): _gain_selector(),
         })
         # ``extra_payload`` is the value-add of self-hosted / custom
@@ -1217,6 +1237,8 @@ class OpenAITTSProfileSubentryFlow(ConfigSubentryFlow):
                     mapped_key = key_mapping.get(key, key)
                     if key in ("instructions", "extra_payload") and value == "":
                         mapped_input[mapped_key] = None
+                    elif key == "normalize_audio":
+                        mapped_input[mapped_key] = normalize_setting(value)
                     else:
                         mapped_input[mapped_key] = value
                 # Empty optional text fields aren't submitted by HA, so
@@ -1407,7 +1429,10 @@ class OpenAITTSProfileSubentryFlow(ConfigSubentryFlow):
             vol.Optional("chime_sound", default=existing_chime): selector({
                 "select": {"options": chime_options}
             }),
-            vol.Optional("normalize_audio", default=existing_data.get(CONF_NORMALIZE_AUDIO, True)): selector({"boolean": {}}),
+            vol.Optional(
+                "normalize_audio",
+                default=normalize_level(existing_data.get(CONF_NORMALIZE_AUDIO, True)),
+            ): _normalize_selector(),
             vol.Optional(
                 CONF_GAIN_DB,
                 default=clamp_gain_db(existing_data.get(CONF_GAIN_DB, DEFAULT_GAIN_DB)),
@@ -1557,6 +1582,8 @@ class OpenAITTSOptionsFlow(OptionsFlow):
                     else:
                         processed_data[mapped_key] = value.strip() if isinstance(value, str) else value
                         _LOGGER.debug("Setting instructions to: %s", processed_data[mapped_key])
+                elif key == "normalize_audio":
+                    processed_data[mapped_key] = normalize_setting(value)
                 else:
                     processed_data[mapped_key] = value
             
@@ -1662,8 +1689,13 @@ class OpenAITTSOptionsFlow(OptionsFlow):
 
             schema_dict[vol.Optional(
                 "normalize_audio",  # Use strings directly
-                default=self._config_entry.options.get(CONF_NORMALIZE_AUDIO, self._config_entry.data.get(CONF_NORMALIZE_AUDIO, True)),
-            )] = selector({"boolean": {}})
+                default=normalize_level(
+                    self._config_entry.options.get(
+                        CONF_NORMALIZE_AUDIO,
+                        self._config_entry.data.get(CONF_NORMALIZE_AUDIO, True),
+                    )
+                ),
+            )] = _normalize_selector()
 
             # Instructions fields moved above after voice
 

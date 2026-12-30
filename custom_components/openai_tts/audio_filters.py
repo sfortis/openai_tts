@@ -39,6 +39,35 @@ LOUDNESS_FILTER = (
     "dynaudnorm=p=0.85:m=20:f=40:g=5"
 )
 
+# The lighter alternative, for a voice that sounds squeezed at full
+# strength. It has no compressor, and ``dynaudnorm`` follows the level
+# over about a second instead of a fifth of one, so it evens out clips
+# and voices but leaves the syllables of a word as they were spoken.
+#
+# Measured on 2026-12-30 with ffmpeg 8.1 on clips of 8 to 16 seconds
+# from four engines, at -19 to -28 LUFS. Peak to average was 17 to 19 dB in
+# the source, 14 to 16 dB here and 11 to 12 dB at full strength, and the
+# pauses stayed 10 to 16 dB quieter than at full strength. The result
+# was -15.4 to -16.5 LUFS, about 4 dB below full strength.
+#
+# The price is a later start on a stream. The filter holds back 1.2
+# seconds of speech before the first sample comes out, against 0.2 at
+# full strength. A provider that sends faster than speech shortens that
+# in proportion, and a server that only keeps pace with speech does not.
+# Shorter windows cut the delay, but at 0.6 seconds they already gave
+# back 1 to 2 dB of the dynamics.
+LIGHT_LOUDNESS_FILTER = "dynaudnorm=p=0.85:m=10:f=200:g=5"
+
+NORMALIZE_OFF = "off"
+NORMALIZE_LIGHT = "light"
+NORMALIZE_FULL = "full"
+NORMALIZE_LEVELS = (NORMALIZE_OFF, NORMALIZE_LIGHT, NORMALIZE_FULL)
+
+_NORMALIZE_FILTERS = {
+    NORMALIZE_LIGHT: LIGHT_LOUDNESS_FILTER,
+    NORMALIZE_FULL: LOUDNESS_FILTER,
+}
+
 # The gain a profile may apply, in decibels.
 GAIN_DB_MIN = -12.0
 GAIN_DB_MAX = 12.0
@@ -84,8 +113,39 @@ def clamp_gain_db(value: object) -> float:
     return max(GAIN_DB_MIN, min(GAIN_DB_MAX, gain))
 
 
-def build_audio_filter(normalize: bool, gain_db: object = 0.0) -> str | None:
+def normalize_level(value: object) -> str:
+    """Return the level that a ``normalize_audio`` value stands for.
+
+    The setting was a switch up to 3.13b3, so ``True`` is the full level
+    and ``False`` is off. Any other value that is not a level counts the
+    way the switch counted it, by whether it is empty.
+    """
+    if isinstance(value, str) and value.strip().lower() in NORMALIZE_LEVELS:
+        return value.strip().lower()
+    return NORMALIZE_FULL if value else NORMALIZE_OFF
+
+
+def normalize_setting(value: object) -> bool | str:
+    """Return ``value`` in the form that is stored and hashed.
+
+    Full and off stay ``True`` and ``False``. Home Assistant hashes the
+    option into its cache key, so a new spelling would synthesise and
+    bill every cached message again, and an older version of the
+    integration can still read the profile.
+
+    This covers profiles and ``openai_tts.say``. The options of a direct
+    ``tts.speak`` call are hashed before the integration sees them.
+    """
+    level = normalize_level(value)
+    if level == NORMALIZE_LIGHT:
+        return NORMALIZE_LIGHT
+    return level == NORMALIZE_FULL
+
+
+def build_audio_filter(normalize: object, gain_db: object = 0.0) -> str | None:
     """Return the ffmpeg ``-af`` chain for these settings, or ``None``.
+
+    ``normalize`` is a level or the older boolean, see ``normalize_level``.
 
     ``None`` means there is nothing to apply, so the caller can hand the
     provider's audio through untouched.
@@ -95,8 +155,8 @@ def build_audio_filter(normalize: bool, gain_db: object = 0.0) -> str | None:
     """
     gain = clamp_gain_db(gain_db)
     steps: list[str] = []
-    if normalize:
-        steps.append(LOUDNESS_FILTER)
+    if loudness := _NORMALIZE_FILTERS.get(normalize_level(normalize)):
+        steps.append(loudness)
     if gain != 0.0:
         steps.append(f"volume={gain:g}dB")
         if gain > 0.0:

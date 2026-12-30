@@ -100,6 +100,7 @@
             "playback_format": "„Same as the audio format“ spielt ab, was der Anbieter liefert. Mit MP3 wandelt Home Assistant das Audio für den Player um. Assist in Safari und in der iOS-App braucht MP3, wenn das Audioformat nicht MP3 ist. Sprachassistenten-Geräte wählen ihr eigenes Format.",
             "send_voice": "Standardmäßig ein. Schalten Sie es aus für ein backend, das das Stimmenfeld ablehnt, etwa audio.cpp mit Chatterbox oder VoxCPM2.",
             "stream_audio": "Gibt das Audio wieder, während es ankommt, statt auf den ganzen Clip zu warten. Schalten Sie es aus, wenn ein Backend auf ein gestreamtes Lesen mit Audio antwortet, das sich nicht dekodieren lässt, während dieselbe Anfrage in einem Zug gelesen funktioniert.",
+            "normalize_audio": "Gleicht die Lautheit der erzeugten Sprache aus. Leicht lässt die Stimme natürlicher klingen. Voll ist am lautesten und am stärksten komprimiert, was bei kleinen Lautsprechern hilft.",
             "gain_db": "Hebt oder senkt die Lautstärke der erzeugten Sprache in Dezibel. Funktioniert mit und ohne Audio-Normalisierung, und ein Limiter verhindert Übersteuerung beim Anheben. 0 lässt das Audio unverändert.",
             "chime_sound": "Eigene mp3-Dateien in /config/openai_tts/chime werden hier ebenfalls angezeigt und als eigene gekennzeichnet. Dieser Ordner bleibt bei einem Update der Integration erhalten."
           }
@@ -137,6 +138,7 @@
             "playback_format": "„Same as the audio format“ spielt ab, was der Anbieter liefert. Mit MP3 wandelt Home Assistant das Audio für den Player um. Assist in Safari und in der iOS-App braucht MP3, wenn das Audioformat nicht MP3 ist. Sprachassistenten-Geräte wählen ihr eigenes Format.",
             "send_voice": "Standardmäßig ein. Schalten Sie es aus für ein backend, das das Stimmenfeld ablehnt, etwa audio.cpp mit Chatterbox oder VoxCPM2.",
             "stream_audio": "Gibt das Audio wieder, während es ankommt, statt auf den ganzen Clip zu warten. Schalten Sie es aus, wenn ein Backend auf ein gestreamtes Lesen mit Audio antwortet, das sich nicht dekodieren lässt, während dieselbe Anfrage in einem Zug gelesen funktioniert.",
+            "normalize_audio": "Gleicht die Lautheit der erzeugten Sprache aus. Leicht lässt die Stimme natürlicher klingen. Voll ist am lautesten und am stärksten komprimiert, was bei kleinen Lautsprechern hilft.",
             "gain_db": "Hebt oder senkt die Lautstärke der erzeugten Sprache in Dezibel. Funktioniert mit und ohne Audio-Normalisierung, und ein Limiter verhindert Übersteuerung beim Anheben. 0 lässt das Audio unverändert.",
             "chime_sound": "Eigene mp3-Dateien in /config/openai_tts/chime werden hier ebenfalls angezeigt und als eigene gekennzeichnet. Dieser Ordner bleibt bei einem Update der Integration erhalten."
           }
@@ -173,7 +175,7 @@
           "voice": "Stimme",
           "enable_instructions": "Benutzerdefinierte Anweisungen aktivieren",
           "instructions": "Anweisungen (leer lassen zum Deaktivieren)",
-          "normalize_audio": "Lautstärkeerhöhung für erzeugtes Audio aktivieren (verwendet mehr CPU)",
+          "normalize_audio": "Lautheitsnormalisierung (verwendet mehr CPU)",
           "volume_restore": "Lautsprecherlautstärke nach TTS-Wiedergabe wiederherstellen",
           "announce_mode": "Ansagemodus (Lautsprecher senken die Lautstärke oder pausieren, statt die Wiedergabe zu ersetzen)",
           "pause_playback": "Aktuelle Medien vor der Sprache immer pausieren"
@@ -228,6 +230,13 @@
         "shimmer": "Shimmer (sanft)",
         "verse": "Verse (vielseitig), nur gpt-4o-mini-tts"
       }
+    },
+    "normalize_level": {
+      "options": {
+        "off": "Aus",
+        "light": "Leicht (natürlicher)",
+        "full": "Voll (am lautesten, am stärksten komprimiert)"
+      }
     }
   },
   "services": {
@@ -273,7 +282,7 @@
         },
         "normalize_audio": {
           "name": "Audio normalisieren",
-          "description": "Wendet Lautheitsnormalisierung an, die standardmäßig aktiv ist. Ohne Angabe gilt die Einstellung des profile. Funktioniert zusammen mit streaming."
+          "description": "Wie stark die Lautheit ausgeglichen wird: off, light oder full. Die älteren Werte true (full) und false (off) funktionieren weiterhin. Ohne Angabe gilt die Einstellung des profile. Funktioniert zusammen mit streaming."
         },
         "volume": {
           "name": "Lautstärke",

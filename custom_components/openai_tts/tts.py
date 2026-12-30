@@ -37,7 +37,12 @@ from homeassistant.loader import async_get_loaded_integration
 from homeassistant.util import slugify
 
 from .api_health import OpenAITTSHealthTracker, health_tracker_for
-from .audio_filters import DEFAULT_GAIN_DB, build_audio_filter, clamp_gain_db
+from .audio_filters import (
+    DEFAULT_GAIN_DB,
+    build_audio_filter,
+    clamp_gain_db,
+    normalize_setting,
+)
 from .cache import MessageDurationCache
 from .chimes import USER_CHIME_DIR, chime_path
 from .clip_length import estimate_duration_ms
@@ -507,8 +512,8 @@ class OpenAITTSEntity(TextToSpeechEntity, RestoreEntity):
             "current_instructions": self._get_config_value(CONF_INSTRUCTIONS),
             "current_chime_enable": self._get_config_value(CONF_CHIME_ENABLE) or False,
             "current_chime_sound": self._get_config_value(CONF_CHIME_SOUND),
-            "current_normalize_audio": self._get_config_value(
-                CONF_NORMALIZE_AUDIO, True
+            "current_normalize_audio": normalize_setting(
+                self._get_config_value(CONF_NORMALIZE_AUDIO, True)
             ),
             "current_gain_db": clamp_gain_db(
                 self._get_config_value(CONF_GAIN_DB, DEFAULT_GAIN_DB)
@@ -704,7 +709,9 @@ class OpenAITTSEntity(TextToSpeechEntity, RestoreEntity):
             CONF_SPEED: self._get_config_value(CONF_SPEED) or self._engine._speed,
             CONF_CHIME_ENABLE: self._get_config_value(CONF_CHIME_ENABLE, False),
             CONF_CHIME_SOUND: self._get_config_value(CONF_CHIME_SOUND, "threetone.mp3"),
-            CONF_NORMALIZE_AUDIO: self._get_config_value(CONF_NORMALIZE_AUDIO, True),
+            CONF_NORMALIZE_AUDIO: normalize_setting(
+                self._get_config_value(CONF_NORMALIZE_AUDIO, True)
+            ),
             CONF_INSTRUCTIONS: self._get_config_value(CONF_INSTRUCTIONS),
             CONF_EXTRA_PAYLOAD: self._get_config_value(CONF_EXTRA_PAYLOAD),
             CONF_AUDIO_FORMAT: audio_format,
@@ -841,7 +848,7 @@ class OpenAITTSEntity(TextToSpeechEntity, RestoreEntity):
         whether normalisation or a gain applies.
         """
         return build_audio_filter(
-            bool(resolved.get("normalize_audio")),
+            resolved.get("normalize_audio"),
             resolved.get("gain_db", DEFAULT_GAIN_DB),
         )
 
