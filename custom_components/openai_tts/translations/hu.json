@@ -1,0 +1,320 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "TTS-szolgáltatás hozzáadása (1/2. lépés)",
+        "description": "Válaszd ki a TTS-szolgáltatót.",
+        "data": {
+          "provider": "Szolgáltató"
+        }
+      },
+      "credentials": {
+        "title": "TTS-szolgáltatás hozzáadása (2/2. lépés)",
+        "description": "API hitelesítő adatok ehhez: {provider}.",
+        "data": {
+          "name": "Fiók neve (nem kötelező, pl. Személyes / Munka)",
+          "api_key": "API-kulcs",
+          "url": "API-végpont",
+          "request_timeout": "Kérés időkorlátja"
+        },
+        "data_description": {
+          "request_timeout": "Ennyi ideig vár a kiszolgáló válaszára. Növeld, ha a kiszolgáló tétlenség után az első kéréskor tölti be a modelljét. Egyes médialejátszók hamarabb feladják a várakozást, és nem játszanak le semmit."
+        }
+      },
+      "reconfigure": {
+        "title": "OpenAI TTS újrakonfigurálása",
+        "description": "Az integráció API hitelesítő adatainak módosítása.",
+        "data": {
+          "name": "Fiók neve (nem kötelező, pl. Személyes / Munka)",
+          "api_key": "API-kulcs",
+          "url": "API-végpont",
+          "request_timeout": "Kérés időkorlátja"
+        },
+        "data_description": {
+          "request_timeout": "Ennyi ideig vár a kiszolgáló válaszára. Növeld, ha a kiszolgáló tétlenség után az első kéréskor tölti be a modelljét. Egyes médialejátszók hamarabb feladják a várakozást, és nem játszanak le semmit."
+        }
+      },
+      "reauth_confirm": {
+        "title": "OpenAI TTS újrahitelesítése",
+        "description": "A(z) {title} API-kulcsa már nem érvényes. Adj meg új API-kulcsot.",
+        "data": {
+          "api_key": "API-kulcs"
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "Ez a példány már konfigurálva van",
+      "reconfigure_successful": "A konfiguráció frissítése sikerült",
+      "reauth_successful": "Az újrahitelesítés sikerült",
+      "unknown_error": "Hiba történt, a bejegyzés nem található. Nézd meg a Home Assistant naplóját."
+    },
+    "error": {
+      "wrong_api_key": "Érvénytelen API-kulcs. Adj meg érvényes API-kulcsot.",
+      "invalid_api_key": "Érvénytelen API-kulcs. Ellenőrizd az API-kulcsot, és próbáld újra.",
+      "cannot_connect": "Nem lehet csatlakozni az OpenAI API-hoz. Ellenőrizd a hálózatot és az API-végpontot.",
+      "duplicate_api_key": "Ezzel az API-kulccsal már van bejegyzés. Minden integrációs bejegyzéshez külön API-kulcs szükséges.",
+      "url_required": "Ennél a szolgáltatónál kötelező megadni az API-végpont URL-jét. Add meg a TTS-kiszolgálód teljes URL-jét.",
+      "unknown_error": "Hiba történt. A részleteket a Home Assistant naplójában találod.",
+      "api_key_required": "Az OpenAI saját végpontjához API-kulcs szükséges. Csak akkor hagyd üresen, ha olyan saját üzemeltetésű kiszolgálót adsz meg, amelyhez nem kell kulcs."
+    }
+  },
+  "config_subentries": {
+    "profile": {
+      "entry_type": "TTS-ügynök",
+      "initiate_flow": {
+        "user": "TTS-ügynök hozzáadása",
+        "reconfigure": "TTS-ügynök újrakonfigurálása"
+      },
+      "step": {
+        "user": {
+          "title": "TTS-ügynök hozzáadása (1/2. lépés)",
+          "description": "Válassz nevet és OpenAI-modellt. A hang- és audiobeállítások a következő lépésben jönnek.",
+          "data": {
+            "profile_name": "Profil neve",
+            "model": "Modell"
+          }
+        },
+        "voice_audio": {
+          "title": "TTS-ügynök hozzáadása (2/2. lépés)",
+          "description": "A(z) {model} modell hang- és audiobeállításai. Megjegyzés: a jelzőhang bekapcsolása kikapcsolja a folyamatos lejátszást, mert a jelzőhangot a kész hanganyaghoz kell illeszteni.",
+          "data": {
+            "voice": "Hang",
+            "speed": "Sebesség (0,25–4,0)",
+            "chime": "Jelzőhang bekapcsolása",
+            "chime_sound": "Jelzőhang",
+            "normalize_audio": "Hangerő kiegyenlítése",
+            "gain_db": "Erősítés",
+            "instructions": "Hangutasítások",
+            "extra_payload": "További JSON-adatok (egyéni TTS-kiszolgálókhoz)",
+            "audio_format": "Hangformátum",
+            "playback_format": "Lejátszási formátum",
+            "stream_pipelining": "Mondatonkénti folyamatos lejátszás",
+            "split_complete_replies": "Kész válaszok mondatokra bontása",
+            "send_voice": "Hang nevének elküldése",
+            "stream_audio": "Hang folyamatos lejátszása"
+          },
+          "data_description": {
+            "stream_pipelining": "Az első mondat elkészültekor már beszélni kezd, nem várja meg a teljes válasz megírását. Csak a hangsegédre van hatással, és MP3 vagy PCM kell hozzá.",
+            "split_complete_replies": "Bekapcsolt mondatonkénti lejátszásnál akkor is külön mondja ki az első mondatot, ha már a teljes válasz megvan, például ha az Assist helyben válaszol. Lassú, saját üzemeltetésű kiszolgálónál hamarabb megszólal. Az openai_tts.say bemondásait sosem bontja fel.",
+            "audio_format": "Az MP3 a biztonságos alapértelmezés. Csak akkor módosítsd, ha a kiszolgálód más formátumot igényel.",
+            "playback_format": "„A hangformátummal megegyező” esetén azt játssza le, amit a szolgáltató küld. MP3 esetén a Home Assistant átalakítja a hangot a lejátszó számára. A Safariban és az iOS-alkalmazásban futó Assisthez MP3 kell, ha a hangformátum nem MP3. A hangsegédeszközök maguk választanak formátumot.",
+            "send_voice": "Alapértelmezés szerint be van kapcsolva. Kapcsold ki olyan kiszolgálónál, amely elutasítja a voice mezőt, például ha az audio.cpp a Chatterboxot vagy a VoxCPM2-t szolgálja ki.",
+            "stream_audio": "Érkezés közben játssza le a hangot, nem várja meg a teljes felvételt. Kapcsold ki, ha a kiszolgáló folyamatos lekérésnél dekódolhatatlan hangot ad, egyben lekérve viszont hibátlant.",
+            "normalize_audio": "Kiegyenlíti a beszéd hangerejét. Az enyhe természetesebben hagyja a hangot. A teljes a leghangosabb és a leginkább tömörített, ami kis hangszórókon segít.",
+            "gain_db": "Decibelben növeli vagy csökkenti a beszéd hangerejét. Hangerő-kiegyenlítéssel és anélkül is működik, a túlvezérlést korlátozó akadályozza meg. 0 esetén a hang változatlan.",
+            "chime_sound": "A /config/openai_tts/chime mappában lévő saját mp3-fájljaid is itt jelennek meg, sajátként megjelölve. Ez a mappa az integráció frissítésekor megmarad."
+          }
+        },
+        "reconfigure": {
+          "title": "TTS-ügynök módosítása (1/2. lépés)",
+          "description": "Válaszd ki a modellt. A hang- és audiobeállítások a következő lépésben jönnek.",
+          "data": {
+            "model": "Modell"
+          }
+        },
+        "reconfigure_voice": {
+          "title": "TTS-ügynök módosítása (2/2. lépés)",
+          "description": "A(z) {model} modell hang- és audiobeállításai. Megjegyzés: a jelzőhang bekapcsolása kikapcsolja a folyamatos lejátszást, mert a jelzőhangot a kész hanganyaghoz kell illeszteni.",
+          "data": {
+            "voice": "Hang",
+            "speed": "Sebesség (0,25–4,0)",
+            "chime": "Jelzőhang bekapcsolása",
+            "chime_sound": "Jelzőhang",
+            "normalize_audio": "Hangerő kiegyenlítése",
+            "gain_db": "Erősítés",
+            "instructions": "Hangutasítások",
+            "extra_payload": "További JSON-adatok (egyéni TTS-kiszolgálókhoz)",
+            "audio_format": "Hangformátum",
+            "playback_format": "Lejátszási formátum",
+            "stream_pipelining": "Mondatonkénti folyamatos lejátszás",
+            "split_complete_replies": "Kész válaszok mondatokra bontása",
+            "send_voice": "Hang nevének elküldése",
+            "stream_audio": "Hang folyamatos lejátszása"
+          },
+          "data_description": {
+            "stream_pipelining": "Az első mondat elkészültekor már beszélni kezd, nem várja meg a teljes válasz megírását. Csak a hangsegédre van hatással, és MP3 vagy PCM kell hozzá.",
+            "split_complete_replies": "Bekapcsolt mondatonkénti lejátszásnál akkor is külön mondja ki az első mondatot, ha már a teljes válasz megvan, például ha az Assist helyben válaszol. Lassú, saját üzemeltetésű kiszolgálónál hamarabb megszólal. Az openai_tts.say bemondásait sosem bontja fel.",
+            "audio_format": "Az MP3 a biztonságos alapértelmezés. Csak akkor módosítsd, ha a kiszolgálód más formátumot igényel.",
+            "playback_format": "„A hangformátummal megegyező” esetén azt játssza le, amit a szolgáltató küld. MP3 esetén a Home Assistant átalakítja a hangot a lejátszó számára. A Safariban és az iOS-alkalmazásban futó Assisthez MP3 kell, ha a hangformátum nem MP3. A hangsegédeszközök maguk választanak formátumot.",
+            "send_voice": "Alapértelmezés szerint be van kapcsolva. Kapcsold ki olyan kiszolgálónál, amely elutasítja a voice mezőt, például ha az audio.cpp a Chatterboxot vagy a VoxCPM2-t szolgálja ki.",
+            "stream_audio": "Érkezés közben játssza le a hangot, nem várja meg a teljes felvételt. Kapcsold ki, ha a kiszolgáló folyamatos lekérésnél dekódolhatatlan hangot ad, egyben lekérve viszont hibátlant.",
+            "normalize_audio": "Kiegyenlíti a beszéd hangerejét. Az enyhe természetesebben hagyja a hangot. A teljes a leghangosabb és a leginkább tömörített, ami kis hangszórókon segít.",
+            "gain_db": "Decibelben növeli vagy csökkenti a beszéd hangerejét. Hangerő-kiegyenlítéssel és anélkül is működik, a túlvezérlést korlátozó akadályozza meg. 0 esetén a hang változatlan.",
+            "chime_sound": "A /config/openai_tts/chime mappában lévő saját mp3-fájljaid is itt jelennek meg, sajátként megjelölve. Ez a mappa az integráció frissítésekor megmarad."
+          }
+        }
+      },
+      "error": {
+        "already_exists": "Ilyen nevű profil már létezik",
+        "pipelining_needs_no_chime": "A folyamatos lejátszáshoz kapcsold ki a jelzőhangot. A jelzőhangot a kész hanganyaghoz kell illeszteni, ezért a beszéd nem kezdődhet el a válasz elkészülte előtt.",
+        "pipelining_needs_joinable_format": "A folyamatos lejátszáshoz válassz MP3 vagy PCM formátumot. A többi formátum vagy nem fűzhető össze, vagy a fejlécében szerepel a teljes hossz, amely csak a hang végén derül ki.",
+        "unknown_error": "Hiba történt. A részleteket a Home Assistant naplójában találod.",
+        "profile_name_required": "Adj nevet a TTS-ügynöknek."
+      },
+      "abort": {
+        "already_configured": "A profil már konfigurálva van",
+        "reconfigure_successful": "A TTS-ügynök újrakonfigurálása sikerült",
+        "subentry_not_found": "Ez a TTS-ügynök már nem létezik. Lehet, hogy egy másik ablakban törölték."
+      }
+    }
+  },
+  "options": {
+    "abort": {
+      "no_options_available": "Ennek az integrációs bejegyzésnek nincsenek beállításai. Az egyes TTS-ügynököket az albejegyzéseknél állíthatod be.",
+      "not_supported": "Ez a bejegyzés az újabb, profilos beállítást használja. Használd helyette az Újrakonfigurálás vagy a TTS-ügynök hozzáadása lehetőséget."
+    },
+    "step": {
+      "init": {
+        "title": "TTS beállításai",
+        "description": "Ennek a TTS-profilnak a beállításai",
+        "data": {
+          "chime": "Jelzőhang a beszéd előtt (bemondásoknál hasznos)",
+          "chime_sound": "Jelzőhang",
+          "speed": "Sebesség (0,25–4,0)",
+          "model": "Modell",
+          "voice": "Hang",
+          "enable_instructions": "Egyéni utasítások bekapcsolása",
+          "instructions": "Utasítások (üresen hagyva kikapcsol)",
+          "normalize_audio": "Hangerő kiegyenlítése (több CPU-t használ)",
+          "volume_restore": "Hangszórók hangerejének visszaállítása a TTS lejátszása után",
+          "announce_mode": "Bemondási mód (a hangszórók lehalkítják vagy szüneteltetik a lejátszást, nem cserélik le)",
+          "pause_playback": "A lejátszott média szüneteltetése minden beszéd előtt"
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "api_status": {
+        "name": "Állapot",
+        "state": {
+          "ok": "OK",
+          "auth_failed": "Sikertelen hitelesítés",
+          "quota_exceeded": "Kvóta túllépve",
+          "rate_limited": "Lekérdezési korlát elérve",
+          "server_error": "Kiszolgálóhiba",
+          "network_error": "Hálózati hiba",
+          "unknown_error": "Ismeretlen hiba"
+        }
+      }
+    }
+  },
+  "issues": {
+    "voice_deleted": {
+      "title": "A szolgáltató törölte a TTS-hangot",
+      "description": "A(z) `{profile}` TTS-ügynök által használt `{voice}` hang már nem létezik a szolgáltatónál. Nyisd meg az ügynök Újrakonfigurálás párbeszédablakát, és válassz egy elérhető hangot."
+    },
+    "model_retirement": {
+      "title": "Az OpenAI kivezeti egy TTS-ügynök modelljét",
+      "description": "A(z) `{profile}` TTS-ügynök a(z) `{model}` modellt használja, amelyet az OpenAI ekkor szüntet meg: {date}. Ezután az ügynök nem fog tudni megszólalni.\n\nAz OpenAI a `gpt-realtime-2.1-mini` modellt ajánlja helyette. Ez az OpenAI Realtime API-ján fut, amelyet ez az integráció „OpenAI Realtime (preview)” néven, szolgáltatóként kínál.\n\nAz ügynök átállítása:\n1. Adj hozzá új OpenAI TTS-bejegyzést, válaszd az „OpenAI Realtime (preview)” lehetőséget, és add meg az OpenAI API-kulcsodat.\n2. Adj a bejegyzéshez egy TTS-ügynököt a kívánt hanggal.\n3. Ahol eddig ezt az ügynököt használtad, állítsd be az újat, majd töröld ezt.\n\nA Realtime szolgáltató csak pcm-hangot ad, és legfeljebb 1,5-ös sebességet fogad el. A fable, a nova és az onyx hang ott nem érhető el."
+    },
+    "music_assistant_twin": {
+      "title": "A bemondás olyan hangszóróra megy, amelyen a Music Assistant is játszik",
+      "description": "A(z) `{entity}` és a Music Assistant `{ma_entity}` entitása ugyanaz a hangszóró.\n\nA(z) `{entity}` entitásra küldött bemondás megkerüli a Music Assistantot. A hangszórótól függően ez a két dolog történhet:\n\n- leáll a teljes Music Assistant-csoport, vagy\n- ez a hangszóró utána néma marad, miközben a Music Assistant szerint még játszik.\n\nA javításhoz az automatizmusaidban és szkriptjeidben a(z) `{ma_entity}` entitást add meg a(z) `{entity}` helyett.\n\nA figyelmeztetés újraindítás után eltűnik, ha a(z) `{entity}` entitást már nem használod bemondásra."
+    }
+  },
+  "services": {
+    "say": {
+      "name": "OpenAI TTS beszéd",
+      "description": "Az integráció egyik TTS-ügynökével felolvas egy üzenetet a médialejátszókon; jelzőhang, hangerő-kiegyenlítés és hangerő is megadható.",
+      "fields": {
+        "tts_entity": {
+          "name": "TTS-entitás",
+          "description": "A beszédhez használt TTS-entitás."
+        },
+        "message": {
+          "name": "Üzenet",
+          "description": "A felolvasandó szöveg."
+        },
+        "voice": {
+          "name": "Hang",
+          "description": "A profilban beállított hang helyett használt hang. A csak gpt-4o-mini-ttsként jelölt hangokat a tts-1 és a tts-1-hd elutasítja. Egyéni kiszolgálóhoz bármilyen név beírható."
+        },
+        "speed": {
+          "name": "Sebesség",
+          "description": "A beszéd sebessége 0,25 és 4,0 között, az 1,0 a normál."
+        },
+        "instructions": {
+          "name": "Utasítások",
+          "description": "A gpt-4o-mini-tts modell beszédstílusa, például „beszélj úgy, mint egy kalóz”. Az egyéni kiszolgálók figyelmen kívül hagyhatják."
+        },
+        "extra_payload": {
+          "name": "További adatok",
+          "description": "Az API-kéréshez hozzáfűzött JSON olyan egyéni kiszolgálókhoz, amelyek további paramétereket fogadnak."
+        },
+        "language": {
+          "name": "Nyelv",
+          "description": "Az üzenet nyelve. A Home Assistant a gyorsítótárazott hang megkereséséhez használja. A szolgáltató nem kapja meg, az az üzenet nyelvén beszél."
+        },
+        "chime": {
+          "name": "Jelzőhang lejátszása",
+          "description": "Jelzőhangot játszik le az üzenet előtt. Ha nincs megadva, a profil beállítása érvényes. Kikapcsolja a folyamatos lejátszást, mert a jelzőhangot előbb a hanganyaghoz kell illeszteni."
+        },
+        "chime_sound": {
+          "name": "Jelzőhang",
+          "description": "A jelzőhang fájlneve a beépített hangok vagy a /config/openai_tts/chime mappában lévő saját hangjaid közül. Ha nincs megadva, a profil beállítása érvényes."
+        },
+        "normalize_audio": {
+          "name": "Hangerő kiegyenlítése",
+          "description": "A hangerő kiegyenlítésének mértéke: off (ki), light (enyhe) vagy full (teljes). A régebbi true (full) és false (off) érték is működik. Ha nincs megadva, a profil beállítása érvényes. Folyamatos lejátszással is működik."
+        },
+        "volume": {
+          "name": "Hangerő",
+          "description": "Csak ennek a bemondásnak a hangereje, 0,0 és 1,0 között. A Sonos- és a Music Assistant-hangszórók ezen a szinten játsszák le a bemondást, és maguk állítják vissza a zenét. A többi hangszóró szünetel, erre a szintre áll, majd utána visszaáll."
+        },
+        "announce": {
+          "name": "Bemondási mód",
+          "description": "Alapértelmezés szerint be van kapcsolva. A bemondást támogató hangszórók ettől függetlenül mindig maguk kezelik a zenéjüket. A többi hangszórónál bekapcsolva szünetelteti, majd folytatja a zenét, kikapcsolva az üzenet lecseréli a lejátszott tartalmat, és az nem tér vissza. Ha hangerőt is megadsz, ezek a hangszórók mindkét esetben szünetelnek."
+        }
+      }
+    },
+    "set_api_key": {
+      "name": "API-kulcs beállítása",
+      "description": "Új API-kulcsot ment egy OpenAI TTS-bejegyzéshez, és újratölti azt. Rövid életű kulcsokat kiadó szolgáltatókhoz készült, hogy egy automatizmus a beállítások megnyitása nélkül frissíthesse a kulcsot. A kulcs a Home Assistant saját tárolójába kerül, nem entitásba, de az automatizmusok nyomkövetése megőrzi a művelethez megadott adatokat.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Bejegyzés",
+          "description": "A kulcsot tároló OpenAI TTS-bejegyzés."
+        },
+        "tts_entity": {
+          "name": "TTS-entitás",
+          "description": "A bejegyzés bármelyik TTS-entitása, ha inkább azt adnád meg a bejegyzés helyett."
+        },
+        "api_key": {
+          "name": "API-kulcs",
+          "description": "Az új kulcs."
+        },
+        "validate": {
+          "name": "Kulcs ellenőrzése mentés előtt",
+          "description": "Mentés előtt kipróbálja a kulcsot a végponton, így a hibás kulcsot elutasítja, és nem a következő bemondás hiúsul meg. Egy nagyon rövid kérésbe kerül."
+        }
+      }
+    }
+  },
+  "selector": {
+    "voice": {
+      "options": {
+        "alloy": "Alloy (semleges)",
+        "ash": "Ash (nyugodt)",
+        "ballad": "Ballad (meleg), csak gpt-4o-mini-tts",
+        "cedar": "Cedar (ajánlott), csak gpt-4o-mini-tts",
+        "coral": "Coral (barátságos)",
+        "echo": "Echo (lágy)",
+        "fable": "Fable (kifejező)",
+        "marin": "Marin (ajánlott), csak gpt-4o-mini-tts",
+        "nova": "Nova (energikus)",
+        "onyx": "Onyx (határozott)",
+        "sage": "Sage (megfontolt)",
+        "shimmer": "Shimmer (gyengéd)",
+        "verse": "Verse (sokoldalú), csak gpt-4o-mini-tts"
+      }
+    },
+    "normalize_level": {
+      "options": {
+        "off": "Ki",
+        "light": "Enyhe (természetesebb)",
+        "full": "Teljes (leghangosabb, leginkább tömörített)"
+      }
+    }
+  }
+}

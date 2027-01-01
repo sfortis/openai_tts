@@ -79,6 +79,7 @@ If adding or modifying user-facing strings:
    - `cs.json` (Czech)
    - `de.json` (German)
    - `el.json` (Greek)
+   - `hu.json` (Hungarian)
 
 ## Questions?
 
